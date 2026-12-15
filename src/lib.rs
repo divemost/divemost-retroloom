@@ -4,3 +4,4 @@ pub mod archives;
 pub mod metadata;
 pub mod media;
 pub mod export;
+pub mod workflow;
