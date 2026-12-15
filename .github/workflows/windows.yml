@@ -1,0 +1,34 @@
+name: Windows alpha artifacts
+on:
+  push:
+    branches: [feat/foundation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: cargo +stable build --release --locked
+      - name: Build and verify per-user installer
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler packaging\retroloom.iss
+          if ($LASTEXITCODE) { throw "Inno Setup failed" }
+          $dir = Join-Path $env:RUNNER_TEMP Retroloom
+          $setup = (Get-Item target\installer\*.exe).FullName
+          $install = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($install.ExitCode -or !(Test-Path "$dir\retroloom.exe")) { throw "Installation failed" }
+          if ((Get-FileHash "$dir\retroloom.exe").Hash -ne (Get-FileHash target\release\retroloom.exe).Hash) { throw "Executable mismatch" }
+          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path "$dir\retroloom.exe")) { throw "Uninstall failed" }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Retroloom-Windows-x64-alpha
+          if-no-files-found: error
+          path: |
+            target/release/retroloom.exe
+            target/installer/*.exe
+            LICENSE

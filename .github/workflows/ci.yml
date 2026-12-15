@@ -10,14 +10,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: rustup toolchain install stable --component rustfmt,clippy
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
-      - run: cargo +stable test --all-targets --locked
+      - name: Test every target
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --all-targets --locked 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
+            tail -35 "$RUNNER_TEMP/tests.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
   audit:
     runs-on: ubuntu-latest
     steps:
