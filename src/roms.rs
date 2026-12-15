@@ -10,12 +10,12 @@ pub struct Rom {
 
 fn extensions(system: &str) -> &'static [&'static str] {
     match system {
-        "gba" => &["gba", "zip", "7z"],
-        "gb" => &["gb", "zip", "7z"],
-        "gbc" => &["gbc", "zip", "7z"],
-        "nes" => &["nes", "fds", "zip", "7z"],
-        "snes" => &["sfc", "smc", "zip", "7z"],
-        "megadrive" => &["md", "gen", "bin", "zip", "7z"],
+        "gba" => &["gba", "zip", "7z", "gz"],
+        "gb" => &["gb", "zip", "7z", "gz"],
+        "gbc" => &["gbc", "zip", "7z", "gz"],
+        "nes" => &["nes", "fds", "zip", "7z", "gz"],
+        "snes" => &["sfc", "smc", "zip", "7z", "gz"],
+        "megadrive" => &["md", "gen", "bin", "zip", "7z", "gz"],
         "psx" => &["cue", "chd", "pbp", "m3u"],
         _ => &[],
     }
@@ -106,5 +106,61 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].system, "gba");
         assert_eq!(fs::read(&found[0].path).unwrap(), b"abc");
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub member: Option<String>,
+    pub fingerprint: Fingerprint,
+}
+
+/// Returns all plausible candidates; the caller must resolve ambiguity.
+pub fn identify(rom: &Rom) -> io::Result<Vec<Candidate>> {
+    let ext = rom.path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let allowed = extensions(&rom.system);
+    match ext.as_str() {
+        "zip" => {
+            let internal: Vec<_> = allowed.iter().copied()
+                .filter(|e| !matches!(*e, "zip" | "7z" | "gz")).collect();
+            let members = crate::archives::zip_members(&rom.path, &internal)?;
+            if members.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "No supported ROM inside ZIP"));
+            }
+            Ok(members.into_iter().map(|(name, fingerprint)| Candidate {
+                member: Some(name), fingerprint
+            }).collect())
+        }
+        "gz" => {
+            let stem = rom.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let inner = Path::new(stem).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !allowed.contains(&inner.as_str()) || matches!(inner.as_str(), "zip" | "7z" | "gz") {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Unsupported gzip ROM extension"));
+            }
+            Ok(vec![Candidate { member: Some(stem.to_owned()), fingerprint: crate::archives::gzip_fingerprint(&rom.path)? }])
+        }
+        "7z" => Err(io::Error::new(io::ErrorKind::Unsupported, "7z decoding not implemented yet")),
+        _ => Ok(vec![Candidate { member: None, fingerprint: fingerprint(&rom.path)? }]),
+    }
+}
+
+#[cfg(test)]
+mod identification_tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn gzip_matches_raw_rom() {
+        let dir = tempfile::tempdir().unwrap();
+        let gba = dir.path().join("gba");
+        fs::create_dir(&gba).unwrap();
+        let raw = gba.join("game.gba");
+        fs::write(&raw, b"abc").unwrap();
+        let compressed = gba.join("game.gba.gz");
+        let mut writer = flate2::write::GzEncoder::new(File::create(&compressed).unwrap(), flate2::Compression::default());
+        writer.write_all(b"abc").unwrap();
+        writer.finish().unwrap();
+        let games = scan(dir.path()).unwrap();
+        assert_eq!(games.len(), 2);
+        assert_eq!(identify(&games[0]).unwrap()[0].fingerprint, identify(&games[1]).unwrap()[0].fingerprint);
     }
 }
