@@ -8,7 +8,7 @@ Use OS credential storage; never log URLs containing credentials or raw API resp
 Start with sequential API requests and enforce account quotas before adding concurrency.
 Developer credentials must be issued by ScreenScraper; do not borrow or commit secrets.
 API reference: https://www.screenscraper.fr/webapi2.php
-Native UI toolkit selection and license review pending. Live API response validation pending.
+Live API response validation is pending. See the desktop toolkit decision below.
 
 ## Compressed ROM requirements
 ZIP, 7z and gzip are first-class formats. Retain the original archive path for export; calculate both container fingerprints and supported internal ROM fingerprints using bounded streaming reads. Never extract onto the SD card. Multiple plausible members require explicit selection; do not silently select the first. Reject encrypted or unsupported archives with actionable errors. Enforce entry count, decompressed byte and processing limits, cancellation, and avoid following archive paths or links. Test corrupt archives, traversal names, oversized expansion and multiple ROM members. CHD/PBP are disc containers and require separate identification logic; preserve original files. RAR support deferred pending licensing and library review.
@@ -21,4 +21,4 @@ A CUE file indexes tracks, often multiple BINs. M3U references a set of discs. C
 
 ## Desktop toolkit decision
 
-Compared egui/eframe (MIT or Apache 2.0), iced (MIT) and Slint (GPLv3 option). All can run without a webview. Slint has a separate markup language and licensing choices. Iced offers retained application state with custom widgets. Egui offers virtual rows, AccessKit, integrated preference storage and a small OpenGL renderer without shipping a browser. Use it with rfd for OS folder dialogs. Controls are custom drawn and need keyboard, screen reader and display scaling checks. Keep work off the UI thread, run one batch at a time and send progress to the view. Camera-ready artwork is optional and supplied by the library or provider.
+Compared egui/eframe (MIT or Apache 2.0), iced (MIT) and Slint (GPLv3 option). All can run without a webview. Slint has a separate markup language and licensing choices. Iced offers retained application state with custom widgets. Egui offers virtual rows, AccessKit, integrated preference storage and a small OpenGL renderer without shipping a browser. Use it with rfd for OS folder dialogs. Controls are custom drawn and need keyboard, screen reader and display scaling checks. Keep work off the UI thread, run one batch at a time and send progress to the view. Artwork is optional and supplied by the library or provider.

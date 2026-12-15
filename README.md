@@ -1,0 +1,63 @@
+# Retroloom · 0.1.0-alpha.1
+
+Retroloom prepares a ROM library or mounted KNULLI card from a desktop computer. Metadata and media live alongside the games, so the handheld can use them offline. The project is licensed under [GPL-3.0-only](LICENSE).
+
+**Development build.** Live ScreenScraper authentication, quotas, media origins and device compatibility still need verification. Use a copy of your card for testing. Scanning and artwork previews work offline. The desktop scraper needs official API access. Mocked responses are confined to tests.
+
+![Retroloom showing synthetic games from five systems on Linux](docs/library.png)
+
+## Windows
+
+1. Open a successful [Windows alpha artifacts run](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml?query=branch%3Afeat%2Ffoundation) and download the Windows x64 artifact while signed into GitHub. Check that the Rust CI run for the same commit passed.
+2. Extract the archive. Run the standalone `retroloom.exe` under `target/release` or the per-user setup program under `target/installer`. Builds are unsigned. The installer uses the current user's Programs directory and Start menu. It does not need administrator rights.
+3. To remove an installation, use Windows **Installed apps**. Use **Forget account** first if you also want to remove the credential record. Preferences live in the user profile outside the installation directory. Uninstalling leaves your library alone.
+
+## Prepare a card
+
+1. Close EmulationStation, mount the share on the computer and open or drop the folder containing the system folders. Selecting its parent also works if it contains a `roms` subdirectory. System filters and search determine the batch scope. Select a filename for individual controls.
+2. Under **Settings**, enter your own ScreenScraper username and password and officially issued developer ID and password. **Save to keyring** stores the complete account in Windows Credential Manager, macOS Keychain or Linux Secret Service. **Test saved account** checks those saved values. A locked or missing vault blocks use. There is no plaintext fallback.
+3. Select English or Dutch with English fallback. Set ordered region codes such as `eu,wor,us,jp`, choose media and optionally specify the preferred width. The closest reported width wins within a region and type. Uncheck all artwork for metadata only. **Media only** updates listed games without changing descriptions or names. Filename fallback is opt-in and less reliable.
+4. Choose **Skip listed**, **Fill gaps** (default), or **Replace scraped fields**. Fill also repairs local references to missing files. Replace updates supplied fields and references, keeping the original media files. Use **Preview XML** for a dry run. This queries ScreenScraper and consumes quota but makes no library writes or media downloads. The preview shows metadata XML up to 256 KiB and lists proposed media types in game status.
+5. For ambiguous entries, select the game, choose the archive member or provider match and run it again. Confirm **Scrape and save** to write. Previewing and saving are separate requests. Pause takes effect between operations. Cancellation discards the current system's uncommitted XML. Earlier systems and completed downloads remain. Use **Retry failed** or rescan with **Fill gaps** after interruptions.
+6. Review the summary, safely eject the card and refresh game lists on the handheld.
+
+### Folder mappings
+
+| System folder | Raw extensions |
+| --- | --- |
+| gba, gb, gbc | corresponding folder name |
+| nes | nes, fds |
+| snes | sfc, smc |
+| megadrive | md, gen, bin |
+| atari2600 | a26, bin |
+| gamegear | gg, bin |
+| mastersystem | sms, bin |
+| n64 | z64, n64, v64 |
+| nds | nds, bin |
+
+Use comma-separated aliases like `advance=gba,genesis=megadrive` and rescan. Discovery goes up to 32 levels deep. PSX CUE, CHD, PBP and M3U are listed for reference. Disc sets and their BIN tracks are excluded from identification. See [mapping evidence](docs/architecture.md).
+
+Raw, ZIP (stored or Deflate), supported 7z streams and single-member gzip such as `game.gba.gz` are hashed in memory using streaming reads. Maximum input and expanded sizes are 512 MiB each, with up to 4,096 entries. ZIP64, encrypted archives, nested compression and unsupported codecs are excluded. The exported path always names the original file. Launcher support for individual file types, especially gzip, varies by firmware.
+
+### Export and recovery
+
+The KNULLI/Batocera profile writes relative paths into each system's `gamelist.xml`. Screenshot, 2D cover, 3D cover, logo, fanart and video map to `image`, `thumbnail`, `boxart`, `marquee`, `fanart` and `video`. PNG and JPEG are decoded under size limits. MP4 validation checks container and video track structure, without testing playback. Images are limited to 16 MiB and video to 128 MiB. Identical bytes reuse the same file under `images` or `videos`.
+
+Existing XML must be UTF-8, at most 32 MiB, with a gameList root, unique relative game paths and no DTD. Unknown fields, play history, favorites, hidden status and comments are preserved. Each changed existing document gets a uniquely named `gamelist-*.bak` before staged replacement. The Backups menu lists the paths. If power or media removal interrupts a write, stop all writers, copy the folder to safety, inspect the current XML and backups and restore a verified prior copy as `gamelist.xml` if needed. Do not rely on removable storage for the only copy. Concurrent outside changes, untrusted mounts and physical removal during writes are unsafe.
+
+## Development
+
+Use current stable Rust with rustfmt and Clippy. Linux needs a graphical desktop with OpenGL, a file portal and an unlocked Secret Service for account storage. Windows builds need the MSVC tools and Windows SDK. To build the installer run Inno Setup 6 on `packaging/retroloom.iss` after the release build.
+
+```sh
+cargo build --locked
+cargo run --locked
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo install cargo-audit --version 0.23.0 --locked
+cargo audit
+cargo build --release --locked
+```
+
+Pass a library path after `cargo run --locked --` for direct opening. Tests use synthetic ROMs, a loopback HTTP server, mocked game responses and a short blank MP4 generated with FFmpeg. They need no account. See the [development checklist](docs/checklist.md) and [security review](docs/security.md).

@@ -1,0 +1,23 @@
+# Alpha security review
+
+## Local credentials and provider trust
+
+The desktop loads and saves a single account through the OS credential vault. The preferences record contains only display and scraping options. It excludes credentials, library selections, matches and URLs. Network errors are classified before returning to the UI. Do not enable HTTP tracing or record request URLs. The ScreenScraper protocol sends credentials in query parameters over TLS. The provider and TLS-terminating infrastructure may see them. Raw provider responses and URLs must stay out of logs, exports and bug reports.
+
+Obtain credentials and redistribution terms directly from [ScreenScraper](https://www.screenscraper.fr/webapi2.php). A compiled binary, build secret embedded in it, or obfuscated resource is recoverable. Until the provider authorizes another arrangement, each developer must supply their own official values through Settings. Distributing provider identifiers or operating an authentication relay requires explicit provider permission and a privacy review. No borrowed keys, shared accounts or bypasses.
+
+Only HTTPS on api.screenscraper.fr port 443 is accepted for media. No userinfo, cross-host redirects, fallback CDNs or redirects of any kind. This is a conservative allowlist. Verify it against responses from an authorized live account before expanding. Client-side scheduling uses one request per second and counts retries and media requests toward reported remaining daily limits. Unknown limits still rely on HTTP throttling. Local cancellation cannot undo quota consumed on the server.
+
+## Untrusted data and local storage
+
+- ROM inputs are read only. The supported workflow scans regular files, checks path components for links or Windows reparse points, and never opens archive member names as file paths. Hashes serve identification. Existing media is compared byte-for-byte before reuse.
+- XML parsing disallows DTDs and limits input size and node count. Merge patches selected ranges. It refuses to modify managed fields containing child elements, attributes or comments. Never interpret extensions as commands.
+- The exporter holds a nonblocking OS lock on an empty .retroloom.lock file per system, checks for stale XML, writes same-directory temporary files, syncs file contents and saves the previous XML before replacement. The lock file remains for safe reuse. It becomes unlocked when the process exits. New gamelists and media use no-clobber writes. Avoid writers that ignore the lock. Separate checks and opens do not prevent malicious concurrent directory swaps. Use a trusted local filesystem and keep a separate card backup.
+- Power loss can leave staged files or media that have not yet been referenced. Resume with Fill gaps. Backups are retained until the user cleans them up. There is no transactional rollback across systems, filesystem durability guarantee or automatic restoration from an unverified backup.
+- Image and video downloads have separate size limits. MP4 checks are structural and do not guarantee codec support or safe decoding by other applications. Archives have byte, dictionary and item limits. Cancellation is cooperative. A codec call, filesystem operation or native credential prompt may take time to return. Whole-library memory grows with the number of paths and prepared fields.
+
+## Dependency and test review
+
+The initial ZIP 2.6.1 lockfile failed RustSec auditing with six vulnerabilities. Updated to 9.9.0. No advisory is suppressed. Track the six unmaintained warnings covering zbus_names, zvariant and zvariant_derive in the desktop dependency graph. Run cargo audit with a fresh advisory database before packaging.
+
+Regression coverage includes corrupt archives, traversal and encryption flags, inflated size claims, ambiguous members and provider responses, duplicate media, symlinks, DTD rejection, interrupted or concurrent exports, retries, quotas and redirect refusal. The blank MP4 fixture is a synthetic black frame sequence generated with FFmpeg using the lavfi color source. Never attach real ROMs, account records, raw API results or identifying library logs to tests.
