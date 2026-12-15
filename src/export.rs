@@ -1,5 +1,8 @@
-use std::{io::{self, Write}, path::{Path, Component}};
 use crate::metadata::GameMetadata;
+use std::{
+    io::{self, Write},
+    path::{Component, Path},
+};
 
 pub struct GameEntry {
     pub rom: String,
@@ -13,17 +16,30 @@ pub struct GameEntry {
 
 fn relative(value: &str) -> io::Result<String> {
     if value.contains('\\') || value.contains(':') || value.chars().any(char::is_control) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid relative path"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid relative path",
+        ));
     }
     let mut parts = Vec::new();
     for component in Path::new(value).components() {
         match component {
-            Component::Normal(part) => parts.push(part.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Non UTF-8 path"))?),
-            Component::CurDir => {},
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Path must stay within system directory")),
+            Component::Normal(part) => parts
+                .push(part.to_str().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "Non UTF-8 path")
+                })?),
+            Component::CurDir => {}
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Path must stay within system directory",
+                ));
+            }
         }
     }
-    if parts.is_empty() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "Empty path")); }
+    if parts.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Empty path"));
+    }
     Ok(format!("./{}", parts.join("/")))
 }
 
@@ -34,8 +50,12 @@ fn element(out: &mut String, tag: &str, value: &str) {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            c if matches!(c, '\t' | '\n' | '\r') || (c >= '\u{20}' && c != '\u{fffe}' && c != '\u{ffff}') => out.push(c),
-            _ => {},
+            c if matches!(c, '\t' | '\n' | '\r')
+                || (c >= '\u{20}' && c != '\u{fffe}' && c != '\u{ffff}') =>
+            {
+                out.push(c)
+            }
+            _ => {}
         }
     }
     out.push_str(&format!("</{tag}>\n"));
@@ -47,18 +67,34 @@ pub fn render(entries: &[GameEntry]) -> io::Result<String> {
     for game in entries {
         let path = relative(&game.rom)?;
         if !seen.insert(path.clone()) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Duplicate game path"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Duplicate game path",
+            ));
         }
         xml.push_str("  <game>\n");
         element(&mut xml, "path", &path);
-        for (tag, value) in [("name", &game.metadata.name), ("desc", &game.metadata.description),
-            ("developer", &game.metadata.developer), ("publisher", &game.metadata.publisher),
-            ("players", &game.metadata.players)] {
-            if let Some(value) = value { element(&mut xml, tag, value); }
+        for (tag, value) in [
+            ("name", &game.metadata.name),
+            ("desc", &game.metadata.description),
+            ("developer", &game.metadata.developer),
+            ("publisher", &game.metadata.publisher),
+            ("players", &game.metadata.players),
+        ] {
+            if let Some(value) = value {
+                element(&mut xml, tag, value);
+            }
         }
-        for (tag, value) in [("image", &game.image), ("thumbnail", &game.thumbnail),
-            ("marquee", &game.marquee), ("video", &game.video), ("fanart", &game.fanart)] {
-            if let Some(value) = value { element(&mut xml, tag, &relative(value)?); }
+        for (tag, value) in [
+            ("image", &game.image),
+            ("thumbnail", &game.thumbnail),
+            ("marquee", &game.marquee),
+            ("video", &game.video),
+            ("fanart", &game.fanart),
+        ] {
+            if let Some(value) = value {
+                element(&mut xml, tag, &relative(value)?);
+            }
         }
         xml.push_str("  </game>\n");
     }
@@ -72,7 +108,8 @@ pub fn create_gamelist(system_dir: &Path, entries: &[GameEntry]) -> io::Result<(
     let mut temp = tempfile::NamedTempFile::new_in(system_dir)?;
     temp.write_all(xml.as_bytes())?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(system_dir.join("gamelist.xml")).map_err(|e| e.error)?;
+    temp.persist_noclobber(system_dir.join("gamelist.xml"))
+        .map_err(|e| e.error)?;
     Ok(())
 }
 

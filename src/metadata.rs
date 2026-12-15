@@ -10,15 +10,26 @@ pub struct GameMetadata {
 }
 
 fn string(value: Option<&Value>) -> Option<String> {
-    value?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+    value?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
-fn localized(value: Option<&Value>, field: &str, key: &str, preferences: &[&str]) -> Option<String> {
+fn localized(
+    value: Option<&Value>,
+    field: &str,
+    key: &str,
+    preferences: &[&str],
+) -> Option<String> {
     let entries = value?.as_array()?;
     for preference in preferences {
         for entry in entries {
-            if entry.get(key).and_then(Value::as_str) == Some(*preference) {
-                if let Some(text) = string(entry.get(field)) { return Some(text); }
+            if entry.get(key).and_then(Value::as_str) == Some(*preference)
+                && let Some(text) = string(entry.get(field))
+            {
+                return Some(text);
             }
         }
     }
@@ -44,18 +55,28 @@ mod tests {
             "noms": [{"region":"us","text":"US title"},{"region":"eu","text":"EU title"}],
             "synopsis": [{"langue":"en","text":"English description"}]
         });
-        let result = normalize(&game, "nl", &["eu","wor","us"]);
+        let result = normalize(&game, "nl", &["eu", "wor", "us"]);
         assert_eq!(result.name.as_deref(), Some("EU title"));
         assert_eq!(result.description.as_deref(), Some("English description"));
     }
     #[test]
     fn missing_metadata_is_not_fabricated() {
-        assert_eq!(normalize(&serde_json::json!({}), "nl", &["eu"]), GameMetadata::default());
+        assert_eq!(
+            normalize(&serde_json::json!({}), "nl", &["eu"]),
+            GameMetadata::default()
+        );
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediaKind { Box2d, Box3d, Screenshot, Wheel, Fanart, Video }
+pub enum MediaKind {
+    Box2d,
+    Box3d,
+    Screenshot,
+    Wheel,
+    Fanart,
+    Video,
+}
 
 impl MediaKind {
     fn types(self) -> &'static [&'static str] {
@@ -78,8 +99,10 @@ pub fn select_media(game: &Value, kind: MediaKind, regions: &[&str]) -> Option<S
         for media_type in kind.types() {
             for entry in entries {
                 if entry.get("type").and_then(Value::as_str) == Some(*media_type)
-                    && entry.get("region").and_then(Value::as_str).unwrap_or("") == region {
-                    if let Some(url) = string(entry.get("url")) { return Some(url); }
+                    && entry.get("region").and_then(Value::as_str).unwrap_or("") == region
+                    && let Some(url) = string(entry.get("url"))
+                {
+                    return Some(url);
                 }
             }
         }
@@ -97,7 +120,9 @@ mod media_tests {
             {"type":"wheel","region":"eu","url":"https://example.invalid/eu"},
             {"type":"wheel-hd","region":"eu","url":"https://example.invalid/eu-hd"}
         ]});
-        assert_eq!(select_media(&game, MediaKind::Wheel, &["eu","us"]).as_deref(),
-            Some("https://example.invalid/eu-hd"));
+        assert_eq!(
+            select_media(&game, MediaKind::Wheel, &["eu", "us"]).as_deref(),
+            Some("https://example.invalid/eu-hd")
+        );
     }
 }
