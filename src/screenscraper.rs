@@ -15,6 +15,8 @@ pub enum ApiError {
     RateLimited,
     Http(u16),
     InvalidResponse,
+    NotFound,
+    UnsupportedSystem,
 }
 
 pub struct Client {
@@ -70,5 +72,42 @@ mod tests {
         assert_eq!(classify_status(429), Err(ApiError::RateLimited));
         assert_eq!(classify_status(503), Err(ApiError::Http(503)));
         assert_eq!(classify_status(200), Ok(()));
+    }
+}
+
+pub fn system_id(system: &str) -> Option<u32> {
+    match system {
+        "megadrive" => Some(1),
+        "nes" => Some(3),
+        "snes" => Some(4),
+        "gb" => Some(9),
+        "gbc" => Some(10),
+        "gba" => Some(12),
+        "psx" => Some(57),
+        _ => None,
+    }
+}
+
+impl Client {
+    /// Returns provider game data for later normalization. Never log the raw response.
+    pub async fn lookup(&self, c: &Credentials, system: &str, filename: &str,
+        hash: &crate::roms::Fingerprint) -> Result<serde_json::Value, ApiError> {
+        if [&c.developer_id, &c.developer_password, &c.username, &c.password]
+            .iter().any(|s| s.is_empty()) {
+            return Err(ApiError::MissingCredentials);
+        }
+        let system = system_id(system).ok_or(ApiError::UnsupportedSystem)?.to_string();
+        let size = hash.size.to_string();
+        let response = self.http.get("https://api.screenscraper.fr/api2/jeuInfos.php")
+            .query(&[("devid", c.developer_id.as_str()), ("devpassword", c.developer_password.as_str()),
+                ("ssid", c.username.as_str()), ("sspassword", c.password.as_str()),
+                ("softname", "Retroloom"), ("output", "json"), ("systemeid", system.as_str()),
+                ("romtype", "rom"), ("romnom", filename), ("romtaille", size.as_str()),
+                ("crc", hash.crc32.as_str()), ("md5", hash.md5.as_str()), ("sha1", hash.sha1.as_str())])
+            .send().await.map_err(|_| ApiError::Transport)?;
+        if response.status().as_u16() == 404 { return Err(ApiError::NotFound); }
+        classify_status(response.status().as_u16())?;
+        let data: serde_json::Value = response.json().await.map_err(|_| ApiError::InvalidResponse)?;
+        data.pointer("/response/jeu").filter(|v| v.is_object()).cloned().ok_or(ApiError::InvalidResponse)
     }
 }
