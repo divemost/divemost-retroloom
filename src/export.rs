@@ -4,17 +4,19 @@ use std::{
     path::{Component, Path},
 };
 
+#[derive(Default)]
 pub struct GameEntry {
     pub rom: String,
     pub metadata: GameMetadata,
     pub image: Option<String>,
     pub thumbnail: Option<String>,
+    pub boxart: Option<String>,
     pub marquee: Option<String>,
     pub video: Option<String>,
     pub fanart: Option<String>,
 }
 
-fn relative(value: &str) -> io::Result<String> {
+pub(crate) fn relative(value: &str) -> io::Result<String> {
     if value.contains('\\') || value.contains(':') || value.chars().any(char::is_control) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -88,6 +90,7 @@ pub fn render(entries: &[GameEntry]) -> io::Result<String> {
         for (tag, value) in [
             ("image", &game.image),
             ("thumbnail", &game.thumbnail),
+            ("boxart", &game.boxart),
             ("marquee", &game.marquee),
             ("video", &game.video),
             ("fanart", &game.fanart),
