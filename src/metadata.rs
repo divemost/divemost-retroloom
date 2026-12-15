@@ -53,3 +53,51 @@ mod tests {
         assert_eq!(normalize(&serde_json::json!({}), "nl", &["eu"]), GameMetadata::default());
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind { Box2d, Box3d, Screenshot, Wheel, Fanart, Video }
+
+impl MediaKind {
+    fn types(self) -> &'static [&'static str] {
+        match self {
+            Self::Box2d => &["box-2D"],
+            Self::Box3d => &["box-3D"],
+            Self::Screenshot => &["ss"],
+            Self::Wheel => &["wheel-hd", "wheel"],
+            Self::Fanart => &["fanart"],
+            Self::Video => &["video-normalized", "video"],
+        }
+    }
+}
+
+/// URLs are untrusted provider data; validate origin and redirects before downloading.
+/// Do not log or persist raw URLs, which may contain credentials.
+pub fn select_media(game: &Value, kind: MediaKind, regions: &[&str]) -> Option<String> {
+    let entries = game.get("medias")?.as_array()?;
+    for region in regions.iter().copied().chain(["wor", "ss", ""]) {
+        for media_type in kind.types() {
+            for entry in entries {
+                if entry.get("type").and_then(Value::as_str) == Some(*media_type)
+                    && entry.get("region").and_then(Value::as_str).unwrap_or("") == region {
+                    if let Some(url) = string(entry.get("url")) { return Some(url); }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+    #[test]
+    fn prefers_region_and_hd_logo() {
+        let game = serde_json::json!({"medias":[
+            {"type":"wheel-hd","region":"us","url":"https://example.invalid/us"},
+            {"type":"wheel","region":"eu","url":"https://example.invalid/eu"},
+            {"type":"wheel-hd","region":"eu","url":"https://example.invalid/eu-hd"}
+        ]});
+        assert_eq!(select_media(&game, MediaKind::Wheel, &["eu","us"]).as_deref(),
+            Some("https://example.invalid/eu-hd"));
+    }
+}
