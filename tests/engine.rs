@@ -182,3 +182,21 @@ async fn provider_choices_never_default_to_first() {
     assert!(xml.contains("<name>Second</name>"));
     assert!(!xml.contains("First"));
 }
+
+#[test]
+fn video_box_validation_dedup_and_no_overwrite() {
+    use retroloom::media::{DownloadError, store};
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = include_bytes!("fixtures/blank.mp4");
+    let ctl = Control::default();
+    let key = store(dir.path(), bytes, true, &ctl.stop).unwrap();
+    assert_eq!(store(dir.path(), bytes, true, &ctl.stop).unwrap(), key);
+    assert!(store(dir.path(), &bytes[..bytes.len() - 1], true, &ctl.stop).is_err());
+    let file = dir.path().join(key);
+    fs::write(&file, b"local edit").unwrap();
+    assert_eq!(
+        store(dir.path(), bytes, true, &ctl.stop),
+        Err(DownloadError::Exists)
+    );
+    assert_eq!(fs::read(file).unwrap(), b"local edit");
+}

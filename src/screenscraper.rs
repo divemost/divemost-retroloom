@@ -148,28 +148,31 @@ impl Client {
         fields: &[(&str, &str)],
     ) -> Result<Value, ApiError> {
         c.validate()?;
+        let request = self
+            .http
+            .get(format!("https://api.screenscraper.fr/api2/{endpoint}.php"))
+            .query(&[
+                ("devid", &*c.developer_id),
+                ("devpassword", &*c.developer_password),
+                ("ssid", &*c.username),
+                ("sspassword", &*c.password),
+                ("softname", "Retroloom"),
+                ("output", "json"),
+            ])
+            .query(fields);
+        self.exchange(request).await
+    }
+    async fn exchange(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
         for attempt in 0..3 {
             self.reserve().await?;
-            let sent = self
-                .http
-                .get(format!("https://api.screenscraper.fr/api2/{endpoint}.php"))
-                .query(&[
-                    ("devid", &*c.developer_id),
-                    ("devpassword", &*c.developer_password),
-                    ("ssid", &*c.username),
-                    ("sspassword", &*c.password),
-                    ("softname", "Retroloom"),
-                    ("output", "json"),
-                ])
-                .query(fields)
-                .send()
-                .await;
+            let sent = request.try_clone().ok_or(ApiError::Transport)?.send().await;
             if attempt < 2
                 && sent.as_ref().map_or_else(
                     |e| e.is_timeout() || e.is_connect(),
                     |r| matches!(r.status().as_u16(), 500 | 502..=504),
                 )
             {
+                drop(sent);
                 sleep(Duration::from_secs(1 << attempt)).await;
                 continue;
             }
@@ -293,5 +296,47 @@ mod quota_tests {
             c.authenticate(&Credentials::default()).await,
             Err(ApiError::MissingCredentials)
         );
+    }
+}
+
+#[cfg(test)]
+mod transport {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+
+    #[tokio::test]
+    async fn transient_failure_retries_but_redirects_stop() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for (status, body) in [
+                ("503 Unavailable", ""),
+                (
+                    "200 OK",
+                    r#"{"response":{"jeu":{"id":"99"},"ssuser":{"maxrequestsperday":"25","requeststoday":24}}}"#,
+                ),
+                ("302 Found", ""),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut input = [0; 1024];
+                assert!(socket.read(&mut input).unwrap() > 0);
+                write!(socket,"HTTP/1.1 {status}\r\nConnection: close\r\nLocation: /other\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let client = Client::new().unwrap();
+        let request = || client.http.get(format!("http://{addr}/fixture"));
+        let start = Instant::now();
+        let game = client.exchange(request()).await.unwrap();
+        assert_eq!(game.pointer("/response/jeu/id").unwrap(), "99");
+        assert!(start.elapsed() >= Duration::from_secs(1));
+        assert_eq!(client.exchange(request()).await, Err(ApiError::Http(302)));
+        assert_eq!(client.exchange(request()).await, Err(ApiError::RateLimited));
+        server.join().unwrap();
     }
 }

@@ -20,6 +20,9 @@ pub enum MediaFormat {
 }
 
 fn approved_url(raw: &str) -> Result<reqwest::Url, DownloadError> {
+    if raw.len() > 8192 || raw.chars().any(char::is_control) {
+        return Err(DownloadError::InvalidUrl);
+    }
     let url = reqwest::Url::parse(raw).map_err(|_| DownloadError::InvalidUrl)?;
     if url.scheme() != "https"
         || url.host_str() != Some("api.screenscraper.fr")
@@ -57,7 +60,7 @@ pub async fn fetch(raw_url: &str, video: bool) -> Result<Vec<u8>, DownloadError>
         .send()
         .await
         .map_err(|_| DownloadError::Transport)?;
-    if !response.status().is_success() {
+    if response.status() != reqwest::StatusCode::OK {
         return Err(DownloadError::Http(response.status().as_u16()));
     }
     if response.content_length().is_some_and(|n| n > limit) {
@@ -92,24 +95,78 @@ pub fn decode(bytes: &[u8]) -> Result<image::DynamicImage, DownloadError> {
     reader.decode().map_err(|_| DownloadError::InvalidMedia)
 }
 
-fn valid_mp4(mut data: &[u8]) -> bool {
+// Walk a fixed ISO BMFF hierarchy. No allocations or recursion on untrusted box depths.
+fn boxes(mut data: &[u8]) -> impl Iterator<Item = Option<(&[u8], &[u8])>> {
+    std::iter::from_fn(move || {
+        if data.is_empty() {
+            return None;
+        }
+        let size = data
+            .get(..4)
+            .map(|s| u32::from_be_bytes(s.try_into().unwrap()) as usize)
+            .unwrap_or(0);
+        if size < 8 || size > data.len() {
+            data = &[];
+            return Some(None);
+        }
+        let (atom, rest) = data.split_at(size);
+        data = rest;
+        Some(Some((&atom[4..8], &atom[8..])))
+    })
+}
+
+fn video_track(track: &[u8]) -> bool {
+    boxes(track).flatten().any(|(tag, mdia)| {
+        tag == b"mdia"
+            && boxes(mdia)
+                .flatten()
+                .any(|(tag, handler)| tag == b"hdlr" && handler.get(8..12) == Some(b"vide"))
+            && boxes(mdia).flatten().any(|(tag, minf)| {
+                tag == b"minf"
+                    && boxes(minf).flatten().any(|(tag, stbl)| {
+                        tag == b"stbl"
+                            && boxes(stbl).flatten().any(|(tag, stsd)| {
+                                tag == b"stsd"
+                                    && stsd.len() > 16
+                                    && boxes(&stsd[8..]).flatten().any(|(codec, description)| {
+                                        matches!(
+                                            codec,
+                                            b"avc1"
+                                                | b"avc3"
+                                                | b"hev1"
+                                                | b"hvc1"
+                                                | b"mp4v"
+                                                | b"vp09"
+                                                | b"av01"
+                                        ) && description.len() >= 78
+                                    })
+                            })
+                    })
+            })
+    })
+}
+
+fn valid_mp4(data: &[u8]) -> bool {
     let (mut video, mut payload) = (false, false);
     if !valid_header(MediaFormat::Mp4, data) {
         return false;
     }
-    while data.len() >= 8 {
-        let size = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
-        if size < 8 || size > data.len() {
+    for atom in boxes(data) {
+        let Some((tag, body)) = atom else {
             return false;
-        }
-        match &data[4..8] {
-            b"moov" => video = data[8..size].windows(4).any(|s| s == b"vide"),
-            b"mdat" => payload = size > 8,
+        };
+        match tag {
+            b"ftyp" if body.len() < 8 => return false,
+            b"moov" => {
+                video = boxes(body)
+                    .flatten()
+                    .any(|(tag, track)| tag == b"trak" && video_track(track))
+            }
+            b"mdat" => payload |= !body.is_empty(),
             _ => {}
         }
-        data = &data[size..];
     }
-    data.is_empty() && video && payload
+    video && payload
 }
 
 fn validate(data: &[u8], video: bool) -> Result<MediaFormat, DownloadError> {
