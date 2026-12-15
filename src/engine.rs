@@ -62,6 +62,7 @@ pub struct Options {
     pub width: u32,
     pub policy: Policy,
     pub filename_fallback: bool,
+    pub media_only: bool,
     #[serde(skip)]
     pub choices: HashMap<PathBuf, String>,
     #[serde(skip)]
@@ -78,6 +79,7 @@ impl Default for Options {
             width: 0,
             policy: Policy::Fill,
             filename_fallback: false,
+            media_only: false,
             choices: HashMap::new(),
             matches: HashMap::new(),
             preview: true,
@@ -159,6 +161,22 @@ pub fn contained(dir: &Path, key: &str) -> bool {
         }
     }
     path.is_file()
+}
+
+fn missing_file(dir: &Path, value: &str) -> bool {
+    let Ok(key) = relative(value) else {
+        return false;
+    };
+    let mut path = dir.to_owned();
+    for part in key[2..].split('/') {
+        path.push(part);
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
+            Ok(_) if safe(&path) => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 impl MediaKind {
@@ -320,6 +338,9 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             .name
             .clone()
             .ok_or(ApiError::InvalidResponse)?;
+        if opt.media_only {
+            entry.metadata = Default::default()
+        }
         if by_name {
             note.push_str(" · filename match")
         }
@@ -332,7 +353,7 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             if opt.policy != Policy::Replace
                 && existing
                     .and_then(|m| m.get(kind.tag()))
-                    .is_some_and(|p| !p.is_empty())
+                    .is_some_and(|p| !p.is_empty() && !missing_file(dir, p))
             {
                 continue;
             }
@@ -392,9 +413,27 @@ pub async fn run(
                 break;
             }
             let existing = index.get(&key);
-            if existing.is_some() && settings.policy == Policy::Skip {
+            let done = existing.is_some_and(|fields| {
+                let metadata_complete = settings.media_only
+                    || ["name", "desc", "developer", "publisher", "players"]
+                        .iter()
+                        .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
+                metadata_complete
+                    && settings.kinds.iter().all(|kind| {
+                        fields
+                            .get(kind.tag())
+                            .is_some_and(|path| contained(&dir, path))
+                    })
+            });
+            if (existing.is_some() && settings.policy == Policy::Skip)
+                || (settings.policy == Policy::Fill && done)
+                || (settings.media_only && existing.is_none())
+            {
                 summary.skipped += 1;
-                (batch.send)(Event::Progress(rom.path.clone(), "Skipped · listed".into()));
+                (batch.send)(Event::Progress(
+                    rom.path.clone(),
+                    "Skipped by policy".into(),
+                ));
                 continue;
             }
             let result = batch.prepare(rom, &dir, key, existing).await;
@@ -440,7 +479,10 @@ pub async fn run(
             break;
         }
         if !entries.is_empty() {
-            let after = gamelist::merge(xml, &entries, settings.policy == Policy::Replace)?;
+            let after = gamelist::merge_with(xml, &entries, |tag, value| {
+                settings.policy == Policy::Replace
+                    || (settings.kinds.iter().any(|k| k.tag() == tag) && missing_file(&dir, value))
+            })?;
             if settings.preview {
                 (batch.send)(Event::Preview(dir, after));
             } else if after != xml && !control.stopped() {

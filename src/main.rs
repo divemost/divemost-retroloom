@@ -396,6 +396,7 @@ impl Desktop {
                 });
                 ui.separator();
                 ui.heading("Artwork and video");
+                ui.checkbox(&mut o.media_only, "Media only for listed games");
                 ui.horizontal_wrapped(|ui| {
                     for (kind, name) in [
                         (MediaKind::Box2d, "2D box"),
@@ -825,6 +826,9 @@ impl eframe::App for Desktop {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(&ctx, |ui| {
                     ui.label(format!("{} files in {}", games.len(), self.root.display()));
+                    if self.prefs.options.media_only {
+                        ui.label("Media only for listed games.");
+                    }
                     ui.label(match self.prefs.options.policy {
                         Policy::Fill => "Fill missing fields.",
                         Policy::Skip => "Skip listed games.",

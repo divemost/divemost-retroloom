@@ -69,6 +69,13 @@ pub fn index(xml: &str) -> io::Result<Index> {
 }
 
 pub fn merge(original: &str, entries: &[GameEntry], replace: bool) -> io::Result<String> {
+    merge_with(original, entries, |_, _| replace)
+}
+pub(crate) fn merge_with(
+    original: &str,
+    entries: &[GameEntry],
+    replace: impl Fn(&str, &str) -> bool,
+) -> io::Result<String> {
     let doc = parse(original)?;
     let existing = games(&doc)?;
     let additions = render(entries)?;
@@ -92,7 +99,9 @@ pub fn merge(original: &str, entries: &[GameEntry], replace: bool) -> io::Result
                 .children()
                 .find(|n| n.tag_name().namespace().is_none() && n.has_tag_name(tag))
             {
-                if (replace || prev.text().is_none_or(|v| v.trim().is_empty()))
+                if prev
+                    .text()
+                    .is_none_or(|v| v.trim().is_empty() || replace(tag, v.trim()))
                     && prev.attributes().len() == 0
                     && prev.children().all(|n| n.is_text())
                 {

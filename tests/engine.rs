@@ -200,3 +200,36 @@ fn video_box_validation_dedup_and_no_overwrite() {
     );
     assert_eq!(fs::read(file).unwrap(), b"local edit");
 }
+
+#[tokio::test]
+async fn repair_broken_reference_without_changing_title() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.gba"), b"abc").unwrap();
+    fs::write(dir.join("gamelist.xml"),"<gameList><game><path>./a.gba</path><name>Mine</name><image>./images/missing.png</image></game></gameList>").unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let options = Options {
+        media_only: true,
+        kinds: vec![MediaKind::Screenshot],
+        width: 320,
+        preview: false,
+        ..Default::default()
+    };
+    let ctl = Control::default();
+    let summary = run(d.path(), &roms, &Mock, &options, &ctl, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(summary.systems_written, 1);
+    let xml = gamelist::read(&dir).unwrap().unwrap();
+    assert!(
+        xml.contains("<name>Mine</name>") && xml.contains("retroloom-") && !xml.contains("<desc>")
+    );
+    assert_eq!(
+        run(d.path(), &roms, &Mock, &options, &ctl, |_| {})
+            .await
+            .unwrap()
+            .skipped,
+        1
+    );
+}
