@@ -1,0 +1,420 @@
+//! Run on a worker thread with its own Tokio runtime. One writer per system.
+use crate::{
+    export::{GameEntry, relative},
+    gamelist, media,
+    metadata::{self, MediaKind},
+    roms::{self, Fingerprint, Rom, safe},
+    screenscraper::{ApiError, Client, Credentials},
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+pub trait Provider {
+    fn game(
+        &self,
+        system: &str,
+        name: &str,
+        hash: Option<&Fingerprint>,
+    ) -> impl Future<Output = Result<Value, ApiError>>;
+    fn media(&self, url: &str, video: bool) -> impl Future<Output = Result<Vec<u8>, ApiError>>;
+}
+pub struct ScreenScraper<'a>(pub &'a Client, pub &'a Credentials);
+impl Provider for ScreenScraper<'_> {
+    async fn game(
+        &self,
+        system: &str,
+        name: &str,
+        hash: Option<&Fingerprint>,
+    ) -> Result<Value, ApiError> {
+        self.0.find(self.1, system, name, hash).await
+    }
+    async fn media(&self, url: &str, video: bool) -> Result<Vec<u8>, ApiError> {
+        self.0.reserve().await?;
+        media::fetch(url, video).await.map_err(|e| match e {
+            media::DownloadError::Http(429..=431) => ApiError::RateLimited,
+            media::DownloadError::Http(401 | 403) => ApiError::Authentication,
+            media::DownloadError::Http(n) => ApiError::Http(n),
+            media::DownloadError::Transport => ApiError::Transport,
+            _ => ApiError::InvalidResponse,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Policy {
+    Skip,
+    #[default]
+    Fill,
+    Replace,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Options {
+    pub language: String,
+    pub regions: String,
+    pub kinds: Vec<MediaKind>,
+    pub width: u32,
+    pub policy: Policy,
+    pub filename_fallback: bool,
+    #[serde(skip)]
+    pub choices: HashMap<PathBuf, String>,
+    #[serde(skip)]
+    pub preview: bool,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            language: "en".into(),
+            regions: "eu,wor,us,jp".into(),
+            kinds: vec![MediaKind::Screenshot, MediaKind::Box2d, MediaKind::Wheel],
+            width: 0,
+            policy: Policy::Fill,
+            filename_fallback: false,
+            choices: HashMap::new(),
+            preview: true,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Control {
+    pub stop: AtomicBool,
+    pub paused: AtomicBool,
+}
+impl Control {
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+    pub async fn wait(&self) {
+        while self.paused.load(Ordering::Relaxed) && !self.stopped() {
+            tokio::time::sleep(Duration::from_millis(80)).await
+        }
+    }
+    pub async fn interruptible<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+        result=work=>Some(result),
+        _=async{while !self.stopped(){tokio::time::sleep(Duration::from_millis(50)).await}}=>None
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Progress(PathBuf, String),
+    Choose(PathBuf, Vec<String>),
+    Failed(PathBuf, String),
+    Preview(PathBuf, String),
+    Saved(PathBuf, Option<PathBuf>),
+}
+#[derive(Default, Debug)]
+pub struct Summary {
+    pub prepared: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub systems_written: usize,
+    pub cancelled: bool,
+    pub blocked: bool,
+}
+
+pub fn location(root: &Path, rom: &Rom) -> io::Result<(PathBuf, String)> {
+    let bad = || io::Error::other("ROM must be inside a system folder");
+    let path = rom.path.strip_prefix(root).map_err(|_| bad())?;
+    let mut parts = path.components();
+    let Some(std::path::Component::Normal(folder)) = parts.next() else {
+        return Err(bad());
+    };
+    let dir = root.join(folder);
+    let name = parts.as_path().to_str().ok_or_else(bad)?;
+    #[cfg(windows)]
+    let name = &name.replace('\\', "/");
+    let key = relative(name)?;
+    if !safe(root) || !contained(&dir, &key) {
+        return Err(bad());
+    }
+    Ok((dir, key))
+}
+
+pub fn contained(dir: &Path, key: &str) -> bool {
+    let Ok(name) = relative(key) else {
+        return false;
+    };
+    if !safe(dir) {
+        return false;
+    }
+    let mut path = dir.to_owned();
+    for part in name[2..].split('/') {
+        path.push(part);
+        if !safe(&path) {
+            return false;
+        }
+    }
+    path.is_file()
+}
+
+impl MediaKind {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Screenshot => "image",
+            Self::Box2d => "thumbnail",
+            Self::Box3d => "boxart",
+            Self::Wheel => "marquee",
+            Self::Fanart => "fanart",
+            Self::Video => "video",
+        }
+    }
+    fn slot(self, e: &mut GameEntry) -> &mut Option<String> {
+        match self {
+            Self::Screenshot => &mut e.image,
+            Self::Box2d => &mut e.thumbnail,
+            Self::Box3d => &mut e.boxart,
+            Self::Wheel => &mut e.marquee,
+            Self::Fanart => &mut e.fanart,
+            Self::Video => &mut e.video,
+        }
+    }
+}
+
+enum Problem {
+    Error(String),
+    Provider(ApiError),
+    Choose(Vec<String>),
+}
+impl From<io::Error> for Problem {
+    fn from(e: io::Error) -> Self {
+        Self::Error(e.to_string())
+    }
+}
+impl From<ApiError> for Problem {
+    fn from(e: ApiError) -> Self {
+        Self::Provider(e)
+    }
+}
+
+struct Batch<'a, P, F> {
+    provider: &'a P,
+    settings: &'a Options,
+    control: &'a Control,
+    send: F,
+    seen: HashMap<Fingerprint, PathBuf>,
+}
+
+impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
+    async fn prepare(
+        &mut self,
+        rom: &Rom,
+        dir: &Path,
+        key: String,
+        existing: Option<&HashMap<String, String>>,
+    ) -> Result<GameEntry, Problem> {
+        let opt = self.settings;
+        let ctl = self.control;
+        let status = |text: String| Event::Progress(rom.path.clone(), text);
+        (self.send)(status("Hashing…".into()));
+        let (container, candidates) = roms::inspect(rom, &ctl.stop)?;
+        let candidate = if candidates.len() == 1 {
+            &candidates[0]
+        } else {
+            candidates
+                .iter()
+                .find(|c| c.member.as_ref() == opt.choices.get(&rom.path))
+                .ok_or_else(|| {
+                    Problem::Choose(candidates.iter().filter_map(|c| c.member.clone()).collect())
+                })?
+        };
+        let duplicate = self
+            .seen
+            .insert(candidate.fingerprint.clone(), rom.path.clone());
+        let outer = rom
+            .path
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or_else(|| Problem::Error("Invalid filename".into()))?;
+        let name = candidate
+            .member
+            .as_deref()
+            .unwrap_or(outer)
+            .rsplit('/')
+            .next()
+            .unwrap_or(outer);
+        (self.send)(status("Identifying…".into()));
+        let lookup = async {
+            let mut result = self
+                .provider
+                .game(&rom.system, name, Some(&candidate.fingerprint))
+                .await;
+            if matches!(result, Err(ApiError::NotFound))
+                && candidate.member.is_some()
+                && candidates.len() == 1
+            {
+                result = self
+                    .provider
+                    .game(&rom.system, outer, Some(&container))
+                    .await;
+            }
+            if matches!(result, Err(ApiError::NotFound)) && opt.filename_fallback {
+                return self
+                    .provider
+                    .game(&rom.system, name, None)
+                    .await
+                    .map(|game| (game, true));
+            }
+            result.map(|game| (game, false))
+        };
+        let (data, by_name) = ctl
+            .interruptible(lookup)
+            .await
+            .ok_or_else(|| Problem::Error("Cancelled".into()))??;
+        let regions: Vec<_> = opt
+            .regions
+            .split(',')
+            .map(str::trim)
+            .chain(["wor", "us", "eu", "jp"])
+            .collect();
+        let mut entry = GameEntry {
+            rom: key,
+            metadata: metadata::normalize(&data, &opt.language, &regions),
+            ..Default::default()
+        };
+        let mut note = entry
+            .metadata
+            .name
+            .clone()
+            .ok_or(ApiError::InvalidResponse)?;
+        if by_name {
+            note.push_str(" · filename match")
+        }
+        if let Some(path) = duplicate {
+            note.push_str(&format!(" · duplicate of {}", path.display()))
+        }
+        for &kind in &opt.kinds {
+            ctl.wait().await;
+            roms::check_cancel(&ctl.stop)?;
+            if opt.policy != Policy::Replace
+                && existing
+                    .and_then(|m| m.get(kind.tag()))
+                    .is_some_and(|p| !p.is_empty())
+            {
+                continue;
+            }
+            let Some(url) = metadata::select_width(&data, kind, &regions, opt.width) else {
+                continue;
+            };
+            if opt.preview {
+                note.push_str(&format!(" + {}", kind.tag()));
+                continue;
+            }
+            (self.send)(status(format!("Downloading {}…", kind.tag())));
+            let video = kind == MediaKind::Video;
+            let bytes = ctl
+                .interruptible(self.provider.media(&url, video))
+                .await
+                .ok_or_else(|| Problem::Error("Cancelled".into()))??;
+            *kind.slot(&mut entry) =
+                Some(media::store(dir, &bytes, video, &ctl.stop).map_err(|e| {
+                    Problem::Error(format!("{} storage or format error ({e:?})", kind.tag()))
+                })?);
+        }
+        (self.send)(status(note));
+        Ok(entry)
+    }
+}
+
+pub async fn run(
+    root: &Path,
+    roms: &[Rom],
+    provider: &impl Provider,
+    settings: &Options,
+    control: &Control,
+    send: impl FnMut(Event),
+) -> io::Result<Summary> {
+    let mut batch = Batch {
+        provider,
+        settings,
+        control,
+        send,
+        seen: HashMap::new(),
+    };
+    let mut groups = BTreeMap::new();
+    for rom in roms {
+        roms::check_cancel(&control.stop)?;
+        let (dir, key) = location(root, rom)?;
+        groups.entry(dir).or_insert_with(Vec::new).push((rom, key));
+    }
+    let mut summary = Summary::default();
+    for (dir, items) in groups {
+        let before = gamelist::read(&dir)?;
+        let xml = before.as_deref().unwrap_or("<gameList>\n</gameList>\n");
+        let index = gamelist::index(xml)?;
+        let mut entries = Vec::new();
+        for (rom, key) in items {
+            control.wait().await;
+            if control.stopped() {
+                break;
+            }
+            let existing = index.get(&key);
+            if existing.is_some() && settings.policy == Policy::Skip {
+                summary.skipped += 1;
+                (batch.send)(Event::Progress(rom.path.clone(), "Skipped · listed".into()));
+                continue;
+            }
+            let result = batch.prepare(rom, &dir, key, existing).await;
+            if control.stopped() {
+                break;
+            }
+            match result {
+                Ok(entry) => {
+                    entries.push(entry);
+                    summary.prepared += 1;
+                }
+                Err(Problem::Choose(names)) => {
+                    summary.skipped += 1;
+                    (batch.send)(Event::Choose(rom.path.clone(), names));
+                }
+                Err(error) => {
+                    summary.failed += 1;
+                    let message = match error {
+                        Problem::Provider(e) => {
+                            summary.blocked = matches!(
+                                e,
+                                ApiError::RateLimited
+                                    | ApiError::Authentication
+                                    | ApiError::MissingCredentials
+                            );
+                            e.to_string()
+                        }
+                        Problem::Error(text) => text,
+                        Problem::Choose(_) => unreachable!(),
+                    };
+                    (batch.send)(Event::Failed(rom.path.clone(), message));
+                    if summary.blocked {
+                        break;
+                    }
+                }
+            }
+        }
+        if control.stopped() {
+            break;
+        }
+        if !entries.is_empty() {
+            let after = gamelist::merge(xml, &entries, settings.policy == Policy::Replace)?;
+            if settings.preview {
+                (batch.send)(Event::Preview(dir, after));
+            } else if after != xml && !control.stopped() {
+                let backup = gamelist::commit(&dir, before.as_deref(), &after)?;
+                summary.systems_written += 1;
+                (batch.send)(Event::Saved(dir, backup));
+            }
+        }
+        if summary.blocked {
+            break;
+        }
+    }
+    summary.cancelled = control.stopped();
+    Ok(summary)
+}

@@ -1,0 +1,147 @@
+use retroloom::{
+    engine::*,
+    gamelist,
+    metadata::MediaKind,
+    roms::{self, Fingerprint},
+    screenscraper::ApiError,
+};
+use serde_json::{Value, json};
+use std::{fs, io::Cursor, sync::atomic::Ordering};
+struct Mock;
+impl Provider for Mock {
+    async fn game(
+        &self,
+        system: &str,
+        name: &str,
+        hash: Option<&Fingerprint>,
+    ) -> Result<Value, ApiError> {
+        assert_eq!(system, "gba");
+        assert!(name.ends_with(".gba"));
+        if name == "limit.gba" {
+            return Err(ApiError::RateLimited);
+        }
+        if name == "unknown.gba" && hash.is_some() {
+            return Err(ApiError::NotFound);
+        }
+        if let Some(h) = hash {
+            assert_eq!(h.crc32, "352441c2");
+        }
+        Ok(
+            json!({"noms":[{"region":"eu","text":"Orbital & Co"}],"synopsis":[{"langue":"en","text":"English fallback"}],"medias":[
+ {"type":"ss","region":"eu","url":"mock:large","width":"1080"},
+ {"type":"ss","region":"eu","url":"mock:small","width":"320"}]}),
+        )
+    }
+    async fn media(&self, url: &str, video: bool) -> Result<Vec<u8>, ApiError> {
+        assert!(!video);
+        assert_eq!(url, "mock:small");
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        Ok(bytes.into_inner())
+    }
+}
+#[tokio::test]
+async fn preview_apply_skip_and_stop() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let dir = root.join("gba");
+    fs::create_dir_all(dir.join("sets")).unwrap();
+    for name in ["sets/a", "b", "unknown"] {
+        fs::write(dir.join(format!("{name}.gba")), b"abc").unwrap();
+    }
+    let roms = roms::scan(root).unwrap();
+    let mut options = Options {
+        language: "nl".into(),
+        width: 320,
+        kinds: vec![MediaKind::Screenshot],
+        filename_fallback: true,
+        ..Options::default()
+    };
+    let ctl = Control::default();
+    let mut xml = String::new();
+    let summary = run(root, &roms, &Mock, &options, &ctl, |e| {
+        if let Event::Preview(_, v) = e {
+            xml = v
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(summary.prepared, 3);
+    assert!(xml.contains("English fallback") && xml.contains("./sets/a.gba"));
+    assert!(!dir.join("images").exists() && !dir.join("gamelist.xml").exists());
+    options.preview = false;
+    let mut duplicate = false;
+    let result = run(root, &roms, &Mock, &options, &ctl, |e| {
+        if let Event::Progress(_, s) = e {
+            duplicate |= s.contains("duplicate")
+        }
+    })
+    .await
+    .unwrap();
+    assert!(duplicate);
+    assert_eq!(result.systems_written, 1);
+    let saved = gamelist::read(&dir).unwrap().unwrap();
+    assert!(saved.contains("<image>./images/retroloom-"));
+    assert_eq!(fs::read_dir(dir.join("images")).unwrap().count(), 1);
+    options.policy = Policy::Skip;
+    assert_eq!(
+        run(root, &roms, &Mock, &options, &ctl, |_| {})
+            .await
+            .unwrap()
+            .skipped,
+        3
+    );
+    fs::write(dir.join("limit.gba"), b"abc").unwrap();
+    let all = roms::scan(root).unwrap();
+    assert!(
+        run(root, &all, &Mock, &options, &ctl, |_| {})
+            .await
+            .unwrap()
+            .blocked
+    );
+    assert_eq!(fs::read(dir.join("sets/a.gba")).unwrap(), b"abc");
+}
+#[tokio::test]
+async fn choose_member_then_cancel() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("collection.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    for name in ["one.gba", "two.gba"] {
+        use std::io::Write;
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"abc").unwrap();
+    }
+    zip.finish().unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let ctl = Control::default();
+    let mut settings = Options::default();
+    let mut choices = vec![];
+    run(d.path(), &roms, &Mock, &settings, &ctl, |event| {
+        if let Event::Choose(_, names) = event {
+            choices = names
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(choices.len(), 2);
+    settings.choices.insert(path, choices[1].clone());
+    assert_eq!(
+        run(d.path(), &roms, &Mock, &settings, &ctl, |_| {})
+            .await
+            .unwrap()
+            .prepared,
+        1
+    );
+    settings.preview = false;
+    let summary = run(d.path(), &roms, &Mock, &settings, &ctl, |_| {
+        ctl.stop.store(true, Ordering::Relaxed)
+    })
+    .await
+    .unwrap();
+    assert!(summary.cancelled && !dir.join("gamelist.xml").exists());
+}

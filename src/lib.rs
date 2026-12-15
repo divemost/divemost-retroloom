@@ -1,4 +1,5 @@
 pub mod archives;
+pub mod engine;
 pub mod export;
 pub mod gamelist;
 pub mod media;
