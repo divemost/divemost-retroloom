@@ -179,16 +179,27 @@ pub fn commit(dir: &Path, before: Option<&str>, after: &str) -> io::Result<Optio
         return Err(io::Error::other("Unsafe directory"));
     }
     let target = dir.join("gamelist.xml");
+    // Keep an independent stable lock inode across replacement. Windows can
+    // refuse to replace a file with an outstanding open handle, even our own.
+    // Leave the empty lock file in place. The OS releases its lock on exit.
+    let lock_path = dir.join(".retroloom.lock");
+    let lock = match File::create_new(&lock_path) {
+        Ok(file) => file,
+        Err(e)
+            if e.kind() == io::ErrorKind::AlreadyExists
+                && safe(&lock_path)
+                && lock_path.is_file() =>
+        {
+            File::open(&lock_path)?
+        }
+        Err(e) => return Err(e),
+    };
+    lock.try_lock()
+        .map_err(|_| io::Error::other("Another export is in progress"))?;
     let temp = stage(dir, after)?;
     if let Some(old) = before {
-        if !safe(&target) {
-            return Err(io::Error::other("Unsafe gamelist"));
-        }
-        let lock = File::open(&target)?;
-        lock.try_lock()
-            .map_err(|_| io::Error::other("Gamelist in use"))?;
-        let mut contents = String::new();
-        (&lock).take(MAX as u64 + 1).read_to_string(&mut contents)?;
+        let contents =
+            read(dir)?.ok_or_else(|| io::Error::other("Gamelist disappeared. Scan again."))?;
         if contents != old {
             return Err(io::Error::other("Gamelist changed. Scan again."));
         }

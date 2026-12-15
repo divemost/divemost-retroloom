@@ -42,3 +42,19 @@ fn patch_and_recover() {
             .contains("<game>")
     );
 }
+
+#[test]
+fn concurrent_writer_cannot_publish_or_replace() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = std::fs::File::create_new(dir.path().join(".retroloom.lock")).unwrap();
+    guard.try_lock().unwrap();
+    let original = "<gameList/>";
+    assert!(commit(dir.path(), None, original).is_err());
+    assert!(read(dir.path()).unwrap().is_none());
+    drop(guard);
+    commit(dir.path(), None, original).unwrap();
+    let guard = std::fs::File::open(dir.path().join(".retroloom.lock")).unwrap();
+    guard.try_lock().unwrap();
+    assert!(commit(dir.path(), Some(original), "<gameList></gameList>").is_err());
+    assert_eq!(read(dir.path()).unwrap().as_deref(), Some(original));
+}
