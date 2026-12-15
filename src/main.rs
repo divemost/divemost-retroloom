@@ -55,6 +55,7 @@ struct Desktop {
     status: HashMap<PathBuf, String>,
     errors: HashSet<PathBuf>,
     members: HashMap<PathBuf, Vec<String>>,
+    matches: HashMap<PathBuf, Vec<String>>,
     control: Arc<Control>,
     job: Option<mpsc::Receiver<Message>>,
     info: String,
@@ -237,6 +238,8 @@ impl Desktop {
                         self.status.clear();
                         self.errors.clear();
                         self.members.clear();
+                        self.matches.clear();
+                        self.prefs.options.matches.clear();
                         self.prefs.options.choices.clear();
                         self.system.clear();
                         self.query.clear()
@@ -261,6 +264,10 @@ impl Desktop {
                     Event::Failed(p, s) => {
                         self.errors.insert(p.clone());
                         self.status.insert(p, s);
+                    }
+                    Event::Matches(p, names) => {
+                        self.matches.insert(p.clone(), names);
+                        self.status.insert(p, "Select a provider match".into());
                     }
                     Event::Choose(p, names) => {
                         self.members.insert(p.clone(), names);
@@ -625,6 +632,29 @@ impl eframe::App for Desktop {
                                 })
                                 .show_ui(ui, |ui| {
                                     for name in choices {
+                                        if ui.selectable_value(choice, name.clone(), name).changed()
+                                        {
+                                            self.prefs.options.matches.remove(&rom.path);
+                                            self.matches.remove(&rom.path);
+                                        }
+                                    }
+                                });
+                        }
+                        if let Some(names) = self.matches.get(&rom.path) {
+                            let choice = self
+                                .prefs
+                                .options
+                                .matches
+                                .entry(rom.path.clone())
+                                .or_default();
+                            ComboBox::from_id_salt("provider_match")
+                                .selected_text(if choice.is_empty() {
+                                    "Choose match"
+                                } else {
+                                    choice.as_str()
+                                })
+                                .show_ui(ui, |ui| {
+                                    for name in names {
                                         ui.selectable_value(choice, name.clone(), name);
                                     }
                                 });
@@ -886,4 +916,30 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scan_card_and_import_details() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("roms").join("advance");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("game.gba"), b"abc").unwrap();
+        std::fs::write(
+            dir.join("box.png"),
+            include_bytes!("../packaging/retroloom.png"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("gamelist.xml"),"<gameList><game><path>./game.gba</path><name>Test</name><thumbnail>./box.png</thumbnail></game></gameList>").unwrap();
+        let (_, rows) =
+            library(d.path().into(), "advance=gba".into(), &Control::default()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Test");
+        assert_eq!(
+            rows[0].image.as_deref(),
+            Some(dir.join("box.png").as_path())
+        );
+    }
 }

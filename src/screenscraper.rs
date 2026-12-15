@@ -209,7 +209,12 @@ impl Client {
         filename: &str,
         hash: &Fingerprint,
     ) -> Result<Value, ApiError> {
-        self.find(c, system, filename, Some(hash)).await
+        let game = self.find(c, system, filename, Some(hash)).await?;
+        if game.is_array() {
+            Err(ApiError::Ambiguous)
+        } else {
+            Ok(game)
+        }
     }
     pub async fn find(
         &self,
@@ -240,10 +245,7 @@ impl Client {
         let game = data
             .pointer_mut("/response/jeu")
             .ok_or(ApiError::InvalidResponse)?;
-        if game.is_array() {
-            return Err(ApiError::Ambiguous);
-        }
-        if game.is_object() {
+        if game.is_array() || game.is_object() {
             Ok(game.take())
         } else {
             Err(ApiError::InvalidResponse)

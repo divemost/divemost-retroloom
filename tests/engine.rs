@@ -17,6 +17,11 @@ impl Provider for Mock {
     ) -> Result<Value, ApiError> {
         assert_eq!(system, "gba");
         assert!(name.ends_with(".gba"));
+        if name == "choice.gba" {
+            return Ok(
+                json!([{"id":"11","noms":[{"region":"eu","text":"First"}]},{"id":12,"noms":[{"region":"eu","text":"Second"}]}]),
+            );
+        }
         if name == "limit.gba" {
             return Err(ApiError::RateLimited);
         }
@@ -144,4 +149,36 @@ async fn choose_member_then_cancel() {
     .await
     .unwrap();
     assert!(summary.cancelled && !dir.join("gamelist.xml").exists());
+}
+
+#[tokio::test]
+async fn provider_choices_never_default_to_first() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("choice.gba");
+    fs::write(&path, b"abc").unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let ctl = Control::default();
+    let mut settings = Options {
+        preview: false,
+        ..Default::default()
+    };
+    let mut choices = vec![];
+    run(d.path(), &roms, &Mock, &settings, &ctl, |event| {
+        if let Event::Matches(_, names) = event {
+            choices = names
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(choices.len(), 2);
+    assert!(!dir.join("gamelist.xml").exists());
+    settings.matches.insert(path, choices[1].clone());
+    run(d.path(), &roms, &Mock, &settings, &ctl, |_| {})
+        .await
+        .unwrap();
+    let xml = gamelist::read(&dir).unwrap().unwrap();
+    assert!(xml.contains("<name>Second</name>"));
+    assert!(!xml.contains("First"));
 }

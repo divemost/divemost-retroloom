@@ -65,6 +65,8 @@ pub struct Options {
     #[serde(skip)]
     pub choices: HashMap<PathBuf, String>,
     #[serde(skip)]
+    pub matches: HashMap<PathBuf, String>,
+    #[serde(skip)]
     pub preview: bool,
 }
 impl Default for Options {
@@ -77,6 +79,7 @@ impl Default for Options {
             policy: Policy::Fill,
             filename_fallback: false,
             choices: HashMap::new(),
+            matches: HashMap::new(),
             preview: true,
         }
     }
@@ -108,6 +111,7 @@ impl Control {
 pub enum Event {
     Progress(PathBuf, String),
     Choose(PathBuf, Vec<String>),
+    Matches(PathBuf, Vec<String>),
     Failed(PathBuf, String),
     Preview(PathBuf, String),
     Saved(PathBuf, Option<PathBuf>),
@@ -184,6 +188,7 @@ enum Problem {
     Error(String),
     Provider(ApiError),
     Choose(Vec<String>),
+    Matches(Vec<String>),
 }
 impl From<io::Error> for Problem {
     fn from(e: io::Error) -> Self {
@@ -276,9 +281,38 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             .map(str::trim)
             .chain(["wor", "us", "eu", "jp"])
             .collect();
+        // The selected identity is checked again on every lookup, never an array offset.
+        let data = if let Some(games) = data.as_array() {
+            if games.is_empty() {
+                return Err(ApiError::NotFound.into());
+            }
+            if games.len() > 100 {
+                return Err(ApiError::InvalidResponse.into());
+            }
+            let mut labels = Vec::new();
+            for game in games {
+                let id = game["id"]
+                    .as_u64()
+                    .or_else(|| game["id"].as_str()?.parse().ok())
+                    .ok_or(ApiError::InvalidResponse)?;
+                let name = metadata::normalize(game, &opt.language, &regions)
+                    .name
+                    .ok_or(ApiError::InvalidResponse)?;
+                labels.push(format!("{name} (#{id})"));
+            }
+            let Some(i) = labels
+                .iter()
+                .position(|label| Some(label) == opt.matches.get(&rom.path))
+            else {
+                return Err(Problem::Matches(labels));
+            };
+            &games[i]
+        } else {
+            &data
+        };
         let mut entry = GameEntry {
             rom: key,
-            metadata: metadata::normalize(&data, &opt.language, &regions),
+            metadata: metadata::normalize(data, &opt.language, &regions),
             ..Default::default()
         };
         let mut note = entry
@@ -302,7 +336,7 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             {
                 continue;
             }
-            let Some(url) = metadata::select_width(&data, kind, &regions, opt.width) else {
+            let Some(url) = metadata::select_width(data, kind, &regions, opt.width) else {
                 continue;
             };
             if opt.preview {
@@ -372,6 +406,10 @@ pub async fn run(
                     entries.push(entry);
                     summary.prepared += 1;
                 }
+                Err(Problem::Matches(names)) => {
+                    summary.skipped += 1;
+                    (batch.send)(Event::Matches(rom.path.clone(), names));
+                }
                 Err(Problem::Choose(names)) => {
                     summary.skipped += 1;
                     (batch.send)(Event::Choose(rom.path.clone(), names));
@@ -389,7 +427,7 @@ pub async fn run(
                             e.to_string()
                         }
                         Problem::Error(text) => text,
-                        Problem::Choose(_) => unreachable!(),
+                        Problem::Choose(_) | Problem::Matches(_) => unreachable!(),
                     };
                     (batch.send)(Event::Failed(rom.path.clone(), message));
                     if summary.blocked {
