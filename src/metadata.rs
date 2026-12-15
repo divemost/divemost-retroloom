@@ -68,7 +68,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
     Box2d,
     Box3d,
@@ -94,16 +94,30 @@ impl MediaKind {
 /// URLs are untrusted provider data; validate origin and redirects before downloading.
 /// Do not log or persist raw URLs, which may contain credentials.
 pub fn select_media(game: &Value, kind: MediaKind, regions: &[&str]) -> Option<String> {
+    select_width(game, kind, regions, 0)
+}
+
+pub fn select_width(game: &Value, kind: MediaKind, regions: &[&str], width: u32) -> Option<String> {
     let entries = game.get("medias")?.as_array()?;
     for region in regions.iter().copied().chain(["wor", "ss", ""]) {
-        for media_type in kind.types() {
-            for entry in entries {
-                if entry.get("type").and_then(Value::as_str) == Some(*media_type)
-                    && entry.get("region").and_then(Value::as_str).unwrap_or("") == region
-                    && let Some(url) = string(entry.get("url"))
-                {
-                    return Some(url);
-                }
+        for ty in kind.types() {
+            if let Some((_, url)) = entries
+                .iter()
+                .filter(|e| e["type"] == *ty && e["region"].as_str().unwrap_or("") == region)
+                .filter_map(|e| {
+                    let actual = e["width"]
+                        .as_u64()
+                        .or_else(|| e["width"].as_str()?.parse().ok());
+                    let distance = if width == 0 {
+                        0
+                    } else {
+                        actual.map_or(u64::MAX, |w| w.abs_diff(width.into()))
+                    };
+                    Some((distance, string(e.get("url"))?))
+                })
+                .min_by_key(|(distance, _)| *distance)
+            {
+                return Some(url);
             }
         }
     }

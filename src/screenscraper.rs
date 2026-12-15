@@ -1,5 +1,11 @@
-use std::time::Duration;
-
+use crate::roms::Fingerprint;
+use serde_json::Value;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+use tokio::time::{Instant, sleep, sleep_until};
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Credentials {
     pub developer_id: String,
     pub developer_password: String,
@@ -7,9 +13,47 @@ pub struct Credentials {
     pub password: String,
 }
 
+impl Credentials {
+    fn entry() -> Result<keyring::Entry, ApiError> {
+        keyring::Entry::new("org.retroloom.desktop", "screenscraper").map_err(|_| ApiError::Vault)
+    }
+    pub fn save(&self) -> Result<(), ApiError> {
+        self.validate()?;
+        let data = serde_json::to_string(self).map_err(|_| ApiError::Vault)?;
+        Self::entry()?
+            .set_password(&data)
+            .map_err(|_| ApiError::Vault)
+    }
+    pub fn load() -> Result<Self, ApiError> {
+        let data = Self::entry()?.get_password().map_err(|_| ApiError::Vault)?;
+        serde_json::from_str(&data).map_err(|_| ApiError::Vault)
+    }
+    pub fn forget() -> Result<(), ApiError> {
+        Self::entry()?
+            .delete_credential()
+            .map_err(|_| ApiError::Vault)
+    }
+    fn validate(&self) -> Result<(), ApiError> {
+        if [
+            &self.developer_id,
+            &self.developer_password,
+            &self.username,
+            &self.password,
+        ]
+        .iter()
+        .any(|s| s.trim().is_empty())
+        {
+            Err(ApiError::MissingCredentials)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ApiError {
     MissingCredentials,
+    Vault,
     Transport,
     Authentication,
     RateLimited,
@@ -17,59 +61,23 @@ pub enum ApiError {
     InvalidResponse,
     NotFound,
     UnsupportedSystem,
+    Ambiguous,
 }
 
-pub struct Client {
-    http: reqwest::Client,
-}
-
-impl Client {
-    pub fn new() -> Result<Self, ApiError> {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| ApiError::Transport)?;
-        Ok(Self { http })
-    }
-
-    pub async fn authenticate(&self, c: &Credentials) -> Result<(), ApiError> {
-        if [
-            &c.developer_id,
-            &c.developer_password,
-            &c.username,
-            &c.password,
-        ]
-        .iter()
-        .any(|s| s.is_empty())
-        {
-            return Err(ApiError::MissingCredentials);
-        }
-        let response = self
-            .http
-            .get("https://api.screenscraper.fr/api2/ssuserInfos.php")
-            .query(&[
-                ("devid", c.developer_id.as_str()),
-                ("devpassword", c.developer_password.as_str()),
-                ("ssid", c.username.as_str()),
-                ("sspassword", c.password.as_str()),
-                ("softname", "Retroloom"),
-                ("output", "json"),
-            ])
-            .send()
-            .await
-            .map_err(|_| ApiError::Transport)?;
-        classify_status(response.status().as_u16())?;
-        let data: serde_json::Value = response
-            .json()
-            .await
-            .map_err(|_| ApiError::InvalidResponse)?;
-        let id = data.pointer("/response/ssuser/id").and_then(|v| v.as_str());
-        if id.is_some_and(|id| id.eq_ignore_ascii_case(&c.username)) {
-            Ok(())
-        } else {
-            Err(ApiError::InvalidResponse)
-        }
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::MissingCredentials => "Enter both developer and account credentials in Settings.",
+            Self::Vault => "Cannot access saved account. Check your system keyring.",
+            Self::Transport => "Connection failed or timed out.",
+            Self::Authentication => "ScreenScraper rejected the credentials.",
+            Self::RateLimited => "Quota or request limit reached. Try later.",
+            Self::Http(code) => return write!(f, "ScreenScraper returned HTTP {code}"),
+            Self::InvalidResponse => "Unexpected ScreenScraper response.",
+            Self::NotFound => "No matching game.",
+            Self::UnsupportedSystem => "Unsupported system.",
+            Self::Ambiguous => "More than one provider match.",
+        })
     }
 }
 
@@ -77,11 +85,171 @@ fn classify_status(status: u16) -> Result<(), ApiError> {
     match status {
         200 => Ok(()),
         401 | 403 => Err(ApiError::Authentication),
-        429 => Err(ApiError::RateLimited),
+        404 => Err(ApiError::NotFound),
+        429..=431 => Err(ApiError::RateLimited),
         other => Err(ApiError::Http(other)),
     }
 }
 
+pub struct Client {
+    http: reqwest::Client,
+    next: tokio::sync::Mutex<Instant>,
+    remaining: AtomicU64,
+}
+
+fn number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+impl Client {
+    pub fn new() -> Result<Self, ApiError> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| ApiError::Transport)?;
+        Ok(Self {
+            http,
+            next: tokio::sync::Mutex::new(Instant::now()),
+            remaining: AtomicU64::new(u64::MAX),
+        })
+    }
+
+    fn update_quota(&self, data: &Value) {
+        if let Some(user) = data.pointer("/response/ssuser")
+            && let (Some(limit), Some(used)) = (
+                number(&user["maxrequestsperday"]),
+                number(&user["requeststoday"]),
+            )
+            && limit > 0
+        {
+            self.remaining
+                .fetch_min(limit.saturating_sub(used), Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) async fn reserve(&self) -> Result<(), ApiError> {
+        let mut next = self.next.lock().await;
+        self.remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
+            .map_err(|_| ApiError::RateLimited)?;
+        sleep_until(*next).await;
+        *next = Instant::now() + Duration::from_secs(1);
+        Ok(())
+    }
+
+    async fn request(
+        &self,
+        c: &Credentials,
+        endpoint: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<Value, ApiError> {
+        c.validate()?;
+        for attempt in 0..3 {
+            self.reserve().await?;
+            let sent = self
+                .http
+                .get(format!("https://api.screenscraper.fr/api2/{endpoint}.php"))
+                .query(&[
+                    ("devid", &*c.developer_id),
+                    ("devpassword", &*c.developer_password),
+                    ("ssid", &*c.username),
+                    ("sspassword", &*c.password),
+                    ("softname", "Retroloom"),
+                    ("output", "json"),
+                ])
+                .query(fields)
+                .send()
+                .await;
+            if attempt < 2
+                && sent.as_ref().map_or_else(
+                    |e| e.is_timeout() || e.is_connect(),
+                    |r| matches!(r.status().as_u16(), 500 | 502..=504),
+                )
+            {
+                sleep(Duration::from_secs(1 << attempt)).await;
+                continue;
+            }
+            let mut response = sent.map_err(|_| ApiError::Transport)?;
+            classify_status(response.status().as_u16())?;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| ApiError::Transport)? {
+                if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                    return Err(ApiError::InvalidResponse);
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let data = serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidResponse)?;
+            self.update_quota(&data);
+            return Ok(data);
+        }
+        Err(ApiError::Transport)
+    }
+
+    pub async fn authenticate(&self, c: &Credentials) -> Result<(), ApiError> {
+        let data = self.request(c, "ssuserInfos", &[]).await?;
+        if data
+            .pointer("/response/ssuser/id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.eq_ignore_ascii_case(&c.username))
+        {
+            Ok(())
+        } else {
+            Err(ApiError::Authentication)
+        }
+    }
+
+    pub async fn lookup(
+        &self,
+        c: &Credentials,
+        system: &str,
+        filename: &str,
+        hash: &Fingerprint,
+    ) -> Result<Value, ApiError> {
+        self.find(c, system, filename, Some(hash)).await
+    }
+    pub async fn find(
+        &self,
+        c: &Credentials,
+        system: &str,
+        filename: &str,
+        hash: Option<&Fingerprint>,
+    ) -> Result<Value, ApiError> {
+        let id = system_id(system)
+            .ok_or(ApiError::UnsupportedSystem)?
+            .to_string();
+        let mut fields = vec![
+            ("systemeid", id.as_str()),
+            ("romtype", "rom"),
+            ("romnom", filename),
+        ];
+        let size;
+        if let Some(hash) = hash {
+            size = hash.size.to_string();
+            fields.extend([
+                ("romtaille", size.as_str()),
+                ("crc", &hash.crc32),
+                ("md5", &hash.md5),
+                ("sha1", &hash.sha1),
+            ]);
+        }
+        let mut data = self.request(c, "jeuInfos", &fields).await?;
+        let game = data
+            .pointer_mut("/response/jeu")
+            .ok_or(ApiError::InvalidResponse)?;
+        if game.is_array() {
+            return Err(ApiError::Ambiguous);
+        }
+        if game.is_object() {
+            Ok(game.take())
+        } else {
+            Err(ApiError::InvalidResponse)
+        }
+    }
+}
 pub fn system_id(system: &str) -> Option<u32> {
     match system {
         "megadrive" => Some(1),
@@ -99,67 +267,6 @@ pub fn system_id(system: &str) -> Option<u32> {
         _ => None,
     }
 }
-
-impl Client {
-    /// Returns provider game data for later normalization. Never log the raw response.
-    pub async fn lookup(
-        &self,
-        c: &Credentials,
-        system: &str,
-        filename: &str,
-        hash: &crate::roms::Fingerprint,
-    ) -> Result<serde_json::Value, ApiError> {
-        if [
-            &c.developer_id,
-            &c.developer_password,
-            &c.username,
-            &c.password,
-        ]
-        .iter()
-        .any(|s| s.is_empty())
-        {
-            return Err(ApiError::MissingCredentials);
-        }
-        let system = system_id(system)
-            .ok_or(ApiError::UnsupportedSystem)?
-            .to_string();
-        let size = hash.size.to_string();
-        let response = self
-            .http
-            .get("https://api.screenscraper.fr/api2/jeuInfos.php")
-            .query(&[
-                ("devid", c.developer_id.as_str()),
-                ("devpassword", c.developer_password.as_str()),
-                ("ssid", c.username.as_str()),
-                ("sspassword", c.password.as_str()),
-                ("softname", "Retroloom"),
-                ("output", "json"),
-                ("systemeid", system.as_str()),
-                ("romtype", "rom"),
-                ("romnom", filename),
-                ("romtaille", size.as_str()),
-                ("crc", hash.crc32.as_str()),
-                ("md5", hash.md5.as_str()),
-                ("sha1", hash.sha1.as_str()),
-            ])
-            .send()
-            .await
-            .map_err(|_| ApiError::Transport)?;
-        if response.status().as_u16() == 404 {
-            return Err(ApiError::NotFound);
-        }
-        classify_status(response.status().as_u16())?;
-        let data: serde_json::Value = response
-            .json()
-            .await
-            .map_err(|_| ApiError::InvalidResponse)?;
-        data.pointer("/response/jeu")
-            .filter(|v| v.is_object())
-            .cloned()
-            .ok_or(ApiError::InvalidResponse)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +276,20 @@ mod tests {
         assert_eq!(classify_status(429), Err(ApiError::RateLimited));
         assert_eq!(classify_status(503), Err(ApiError::Http(503)));
         assert_eq!(classify_status(200), Ok(()));
+    }
+}
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+    #[tokio::test]
+    async fn quota_is_a_hard_stop() {
+        let c = Client::new().unwrap();
+        c.update_quota(&serde_json::json!({"response":{"ssuser":{"maxrequestsperday":"50","requeststoday":49}}}));
+        c.reserve().await.unwrap();
+        assert_eq!(c.reserve().await, Err(ApiError::RateLimited));
+        assert_eq!(
+            c.authenticate(&Credentials::default()).await,
+            Err(ApiError::MissingCredentials)
+        );
     }
 }
