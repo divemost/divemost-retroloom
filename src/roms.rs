@@ -1,12 +1,16 @@
 use md5::{Digest, Md5};
 use sha1::Sha1;
 use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rom {
     pub system: String,
     pub path: PathBuf,
@@ -14,6 +18,11 @@ pub struct Rom {
 
 fn extensions(system: &str) -> &'static [&'static str] {
     match system {
+        "n64" => &["z64", "n64", "v64", "zip", "7z", "gz"],
+        "nds" => &["nds", "bin", "zip", "7z", "gz"],
+        "gamegear" => &["gg", "bin", "zip", "7z", "gz"],
+        "mastersystem" => &["sms", "bin", "zip", "7z", "gz"],
+        "atari2600" => &["a26", "bin", "zip", "7z", "gz"],
         "gba" => &["gba", "zip", "7z", "gz"],
         "gb" => &["gb", "zip", "7z", "gz"],
         "gbc" => &["gbc", "zip", "7z", "gz"],
@@ -26,23 +35,62 @@ fn extensions(system: &str) -> &'static [&'static str] {
 }
 
 pub fn scan(root: &Path) -> io::Result<Vec<Rom>> {
+    discover(root, &BTreeMap::new(), &AtomicBool::new(false))
+}
+
+pub fn check_cancel(stop: &AtomicBool) -> io::Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        Err(io::Error::other("Cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn safe(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if m.file_attributes() & 0x400 != 0 {
+                return false;
+            }
+        }
+        m.is_file() || m.is_dir()
+    })
+}
+
+pub fn discover(
+    root: &Path,
+    aliases: &BTreeMap<String, String>,
+    stop: &AtomicBool,
+) -> io::Result<Vec<Rom>> {
+    if !safe(root) {
+        return Err(io::Error::other("Select a real ROM folder"));
+    }
     let mut result = Vec::new();
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        if !entry.file_type()?.is_dir() {
+        check_cancel(stop)?;
+        if !safe(&entry.path()) || !entry.file_type()?.is_dir() {
             continue;
         }
         let system = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let system = aliases.get(&system).cloned().unwrap_or(system);
         let allowed = extensions(&system);
         if allowed.is_empty() {
             continue;
         }
-        for item in fs::read_dir(entry.path())? {
+        for item in walkdir::WalkDir::new(entry.path())
+            .max_depth(32)
+            .into_iter()
+            .filter_entry(|e| safe(e.path()) && !e.file_name().to_string_lossy().starts_with('.'))
+        {
+            check_cancel(stop)?;
             let item = item?;
-            if !item.file_type()?.is_file() {
+            if !item.file_type().is_file() {
                 continue;
             }
-            let path = item.path();
+            let path = item.into_path();
             let ext = path
                 .extension()
                 .and_then(|s| s.to_str())
@@ -60,7 +108,7 @@ pub fn scan(root: &Path) -> io::Result<Vec<Rom>> {
     Ok(result)
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint {
     pub size: u64,
     pub crc32: String,
@@ -70,16 +118,21 @@ pub struct Fingerprint {
 
 pub fn fingerprint(path: &Path) -> io::Result<Fingerprint> {
     let file = File::open(path)?;
-    fingerprint_reader(file, u64::MAX)
+    fingerprint_reader(file, u64::MAX, &AtomicBool::new(false))
 }
 
-pub(crate) fn fingerprint_reader(mut file: impl Read, limit: u64) -> io::Result<Fingerprint> {
+pub(crate) fn fingerprint_reader(
+    mut file: impl Read,
+    limit: u64,
+    stop: &AtomicBool,
+) -> io::Result<Fingerprint> {
     let mut crc = crc32fast::Hasher::new();
     let mut md5 = Md5::new();
     let mut sha1 = Sha1::new();
     let mut size = 0u64;
     let mut buf = [0u8; 65536];
     loop {
+        check_cancel(stop)?;
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
@@ -133,7 +186,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub member: Option<String>,
     pub fingerprint: Fingerprint,
@@ -141,62 +194,74 @@ pub struct Candidate {
 
 /// Returns all plausible candidates; the caller must resolve ambiguity.
 pub fn identify(rom: &Rom) -> io::Result<Vec<Candidate>> {
+    Ok(inspect(rom, &AtomicBool::new(false))?.1)
+}
+
+pub fn inspect(rom: &Rom, stop: &AtomicBool) -> io::Result<(Fingerprint, Vec<Candidate>)> {
+    use crate::archives;
     let ext = rom
         .path
         .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
+        .and_then(|v| v.to_str())
+        .unwrap_or_default()
         .to_ascii_lowercase();
     let allowed = extensions(&rom.system);
-    match ext.as_str() {
-        "zip" => {
-            let internal: Vec<_> = allowed
-                .iter()
-                .copied()
-                .filter(|e| !matches!(*e, "zip" | "7z" | "gz"))
-                .collect();
-            let members = crate::archives::zip_members(&rom.path, &internal)?;
-            if members.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "No supported ROM inside ZIP",
-                ));
-            }
-            Ok(members
-                .into_iter()
-                .map(|(name, fingerprint)| Candidate {
-                    member: Some(name),
-                    fingerprint,
-                })
-                .collect())
-        }
-        "gz" => {
-            let stem = rom.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let inner = Path::new(stem)
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !allowed.contains(&inner.as_str()) || matches!(inner.as_str(), "zip" | "7z" | "gz") {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Unsupported gzip ROM extension",
-                ));
-            }
-            Ok(vec![Candidate {
-                member: Some(stem.to_owned()),
-                fingerprint: crate::archives::gzip_fingerprint(&rom.path)?,
-            }])
-        }
-        "7z" => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "7z decoding not implemented yet",
-        )),
-        _ => Ok(vec![Candidate {
-            member: None,
-            fingerprint: fingerprint(&rom.path)?,
-        }]),
+    if rom.system == "psx" || !allowed.contains(&ext.as_str()) {
+        return Err(io::Error::other(
+            "Unsupported format or disc set. Skipped without hashing.",
+        ));
     }
+    if !safe(&rom.path) {
+        return Err(io::Error::other("Unsafe ROM path"));
+    }
+    let file = File::open(&rom.path)?;
+    if file.metadata()?.len() > archives::MAX_BYTES {
+        return Err(io::Error::other("ROM exceeds 512 MiB"));
+    }
+    let container = fingerprint_reader(file, archives::MAX_BYTES, stop)?;
+    let internal: Vec<_> = allowed
+        .iter()
+        .copied()
+        .filter(|e| !matches!(*e, "zip" | "7z" | "gz"))
+        .collect();
+    let members = match ext.as_str() {
+        "zip" | "7z" => archives::members(&rom.path, &internal, ext == "7z", stop)?,
+        "gz" => {
+            let name = rom
+                .path
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .unwrap_or_default();
+            if !archives::supported(name, &internal) {
+                return Err(io::Error::other(
+                    "Use a supported inner extension before .gz",
+                ));
+            }
+            vec![(name.to_owned(), archives::gzip(&rom.path, stop)?)]
+        }
+        _ => {
+            return Ok((
+                container.clone(),
+                vec![Candidate {
+                    member: None,
+                    fingerprint: container,
+                }],
+            ));
+        }
+    };
+    if members.is_empty() {
+        return Err(io::Error::other("Archive has no supported ROM"));
+    }
+    Ok((
+        container,
+        members
+            .into_iter()
+            .map(|(name, fingerprint)| Candidate {
+                member: Some(name),
+                fingerprint,
+            })
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

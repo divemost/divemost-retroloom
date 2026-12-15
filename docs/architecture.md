@@ -12,3 +12,9 @@ Native UI toolkit selection and license review pending. Live API response valida
 
 ## Compressed ROM requirements
 ZIP, 7z and gzip are first-class formats. Retain the original archive path for export; calculate both container fingerprints and supported internal ROM fingerprints using bounded streaming reads. Never extract onto the SD card. Multiple plausible members require explicit selection; do not silently select the first. Reject encrypted or unsupported archives with actionable errors. Enforce entry count, decompressed byte and processing limits, cancellation, and avoid following archive paths or links. Test corrupt archives, traversal names, oversized expansion and multiple ROM members. CHD/PBP are disc containers and require separate identification logic; preserve original files. RAR support deferred pending licensing and library review.
+
+## Mapping evidence
+
+Cross-check folder names and file types in [KNULLI systems](https://github.com/knulli-cfw/distribution/blob/knulli-main/package/batocera/emulationstation/batocera-es-system/es_systems.yml) with the platform ID table in [KNULLI ScreenScraper](https://github.com/knulli-cfw/batocera-emulationstation/blob/knulli/es-app/src/scrapers/ScreenScraper.cpp). This covers the added n64, nds, gamegear, mastersystem and atari2600 mappings. Gzip is an input feature, not a promise of launcher support. KNULLI [metadata definitions](https://github.com/knulli-cfw/batocera-emulationstation/blob/knulli/es-app/src/MetaData.cpp) call thumbnail the box, marquee the logo and boxart the alternate box. Theme and firmware versions can differ.
+
+A CUE file indexes tracks, often multiple BINs. M3U references a set of discs. CHD hashes can refer to logical contents and PBP may encapsulate several discs. Never guess a cartridge identity from these files or follow descriptor paths. PSX discovery is informational until disc-specific lookup is validated.

@@ -1,52 +1,145 @@
-use crate::roms::{Fingerprint, fingerprint_reader};
-use std::{fs::File, io, path::Path};
+use crate::roms::{Fingerprint, check_cancel, fingerprint_reader};
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{self, BufReader, Read, Seek, SeekFrom},
+    path::Path,
+    sync::atomic::AtomicBool,
+};
 
-const MAX_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 
-pub fn zip_members(path: &Path, extensions: &[&str]) -> io::Result<Vec<(String, Fingerprint)>> {
-    let mut archive = zip::ZipArchive::new(File::open(path)?).map_err(io::Error::other)?;
-    if archive.len() > MAX_ENTRIES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Too many archive entries",
-        ));
+pub(crate) fn supported(name: &str, exts: &[&str]) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|v| v.to_str())
+        .is_some_and(|ext| exts.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
+pub fn zip_members(path: &Path, exts: &[&str]) -> io::Result<Vec<(String, Fingerprint)>> {
+    members(path, exts, false, &AtomicBool::new(false))
+}
+
+fn invalid() -> io::Error {
+    io::Error::other("Unsafe, corrupt, encrypted or oversized archive")
+}
+
+// Bound the central directory before the ZIP parser allocates its entry table.
+// Cartridge libraries don't need split archives or ZIP64.
+fn check_directory(file: &mut File) -> io::Result<()> {
+    let size = file.metadata()?.len().min(65557);
+    file.seek(SeekFrom::End(-(size as i64)))?;
+    let mut tail = vec![0; size as usize];
+    file.read_exact(&mut tail)?;
+    let pos = tail
+        .windows(4)
+        .rposition(|w| w == b"PK\x05\x06")
+        .ok_or_else(invalid)?;
+    let end = &tail[pos..];
+    if end.len() < 22
+        || end.len() != 22 + u16::from_le_bytes([end[20], end[21]]) as usize
+        || end[4..8] != [0; 4]
+        || end[8..10] != end[10..12]
+        || usize::from(u16::from_le_bytes([end[10], end[11]])) > MAX_ENTRIES
+        || u32::from_le_bytes(end[12..16].try_into().unwrap()) > 8 * 1024 * 1024
+        || (pos >= 20 && &tail[pos - 20..pos - 16] == b"PK\x06\x07")
+    {
+        return Err(invalid());
+    }
+    file.rewind()
+}
+
+pub(crate) fn members(
+    path: &Path,
+    exts: &[&str],
+    seven: bool,
+    stop: &AtomicBool,
+) -> io::Result<Vec<(String, Fingerprint)>> {
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() > MAX_BYTES {
+        return Err(invalid());
     }
     let mut remaining = MAX_BYTES;
+    let mut seen = HashSet::new();
     let mut result = Vec::new();
-    for index in 0..archive.len() {
-        let mut member = archive.by_index(index).map_err(io::Error::other)?;
-        if !member.is_file() || member.enclosed_name().is_none() {
-            continue;
+    let mut visit = |name: &str, size: u64, reader: &mut dyn Read| -> io::Result<()> {
+        check_cancel(stop)?;
+        if size > remaining
+            || name.len() > 1024
+            || name.contains(['\\', ':'])
+            || name.chars().any(char::is_control)
+            || name.split('/').any(|p| matches!(p, "" | "." | ".."))
+            || !seen.insert(name.to_owned())
+        {
+            return Err(invalid());
         }
-        let name = member.name().to_owned();
-        let ext = Path::new(&name)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        if !extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-            continue;
+        remaining -= size;
+        if seven || supported(name, exts) {
+            let hash = fingerprint_reader(reader, size, stop)?;
+            if hash.size != size {
+                return Err(invalid());
+            }
+            if supported(name, exts) {
+                result.push((name.to_owned(), hash))
+            }
         }
-        if member.size() > remaining {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Archive exceeds expansion limit",
-            ));
+        Ok(())
+    };
+    if seven {
+        let mut archive =
+            sevenz_rust2::ArchiveReader::new_with_memory_limit(file, Default::default(), 96 * 1024)
+                .map_err(|_| invalid())?;
+        let info = archive.archive();
+        if info.files.len() > MAX_ENTRIES
+            || info.files.iter().enumerate().any(|(i, f)| {
+                info.is_file_encrypted(i)
+                    || f.is_anti_item
+                    || f.windows_attributes & 0x400 != 0
+                    || (f.windows_attributes >> 16) & 0xf000 == 0xa000
+            })
+        {
+            return Err(invalid());
         }
-        let hash = fingerprint_reader(&mut member, remaining)?;
-        remaining -= hash.size;
-        result.push((name, hash));
+        archive
+            .for_each_entries(|entry, reader| {
+                if !entry.is_directory {
+                    visit(&entry.name, entry.size, reader)?;
+                }
+                Ok(true)
+            })
+            .map_err(|_| invalid())?;
+    } else {
+        check_directory(&mut file)?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|_| invalid())?;
+        if archive.len() > MAX_ENTRIES {
+            return Err(invalid());
+        }
+        for i in 0..archive.len() {
+            let mut item = archive.by_index(i).map_err(|_| invalid())?;
+            if item.is_symlink() || item.enclosed_name().is_none() || item.encrypted() {
+                return Err(invalid());
+            }
+            if item.is_file() {
+                let name = item.name().map_err(|_| invalid())?.into_owned();
+                visit(&name, item.size(), &mut item)?;
+            }
+        }
     }
     Ok(result)
 }
 
 pub fn gzip_fingerprint(path: &Path) -> io::Result<Fingerprint> {
-    fingerprint_reader(
-        flate2::read::MultiGzDecoder::new(File::open(path)?),
-        MAX_BYTES,
-    )
+    gzip(path, &AtomicBool::new(false))
 }
-
+pub(crate) fn gzip(path: &Path, stop: &AtomicBool) -> io::Result<Fingerprint> {
+    let mut decoder = flate2::bufread::GzDecoder::new(BufReader::new(File::open(path)?));
+    let hash = fingerprint_reader(&mut decoder, MAX_BYTES, stop)?;
+    if decoder.into_inner().read(&mut [0])? != 0 {
+        return Err(invalid());
+    }
+    Ok(hash)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
