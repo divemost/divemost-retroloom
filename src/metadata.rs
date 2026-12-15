@@ -13,7 +13,9 @@ fn string(value: Option<&Value>) -> Option<String> {
     value?
         .as_str()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !s.is_empty() && s.len() <= 16384 && !s.to_ascii_lowercase().contains("password=")
+        })
         .map(str::to_owned)
 }
 
@@ -113,7 +115,7 @@ pub fn select_width(game: &Value, kind: MediaKind, regions: &[&str], width: u32)
                     } else {
                         actual.map_or(u64::MAX, |w| w.abs_diff(width.into()))
                     };
-                    Some((distance, string(e.get("url"))?))
+                    Some((distance, e.get("url")?.as_str()?.trim().to_owned()))
                 })
                 .min_by_key(|(distance, _)| *distance)
             {

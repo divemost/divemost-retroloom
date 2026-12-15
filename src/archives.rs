@@ -91,6 +91,13 @@ pub(crate) fn members(
             sevenz_rust2::ArchiveReader::new_with_memory_limit(file, Default::default(), 96 * 1024)
                 .map_err(|_| invalid())?;
         let info = archive.archive();
+        let unpacked = info
+            .blocks
+            .iter()
+            .try_fold(0u64, |sum, block| sum.checked_add(block.get_unpack_size()));
+        if unpacked.is_none_or(|n| n > MAX_BYTES) {
+            return Err(invalid());
+        }
         if info.files.len() > MAX_ENTRIES
             || info.files.iter().enumerate().any(|(i, f)| {
                 info.is_file_encrypted(i)
@@ -103,6 +110,9 @@ pub(crate) fn members(
         }
         archive
             .for_each_entries(|entry, reader| {
+                if entry.is_directory && entry.has_stream {
+                    return Err(invalid().into());
+                }
                 if !entry.is_directory {
                     visit(&entry.name, entry.size, reader)?;
                 }

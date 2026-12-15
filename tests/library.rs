@@ -51,3 +51,59 @@ fn rejects_traversal_corruption_and_disc_descriptors() {
         );
     }
 }
+
+#[test]
+fn rejects_encrypted_and_oversized_zip_headers() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("bad.zip");
+    let mut z = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    z.start_file("file.gba", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    z.write_all(b"abc").unwrap();
+    z.finish().unwrap();
+    let original = fs::read(&path).unwrap();
+    let central = original
+        .windows(4)
+        .position(|w| w == b"PK\x01\x02")
+        .unwrap();
+    let rom = Rom {
+        system: "gba".into(),
+        path,
+    };
+    let mut encrypted = original.clone();
+    encrypted[6] |= 1;
+    encrypted[central + 8] |= 1;
+    fs::write(&rom.path, encrypted).unwrap();
+    assert!(identify(&rom).is_err());
+    let mut huge = original;
+    huge[central + 24..central + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+    fs::write(&rom.path, huge).unwrap();
+    assert!(identify(&rom).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn skip_symlinks_in_libraries_and_media() {
+    use std::os::unix::fs::symlink;
+    let d = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    symlink(outside.path(), dir.join("images")).unwrap();
+    fs::write(outside.path().join("a.gba"), b"abc").unwrap();
+    symlink(outside.path().join("a.gba"), dir.join("a.gba")).unwrap();
+    assert!(scan(d.path()).unwrap().is_empty());
+    assert!(!retroloom::engine::contained(&dir, "images/a.gba"));
+    assert!(
+        retroloom::media::store(
+            &dir,
+            include_bytes!("../packaging/retroloom.png"),
+            false,
+            &AtomicBool::new(false)
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    symlink(outside.path().join("a.gba"), dir.join("gamelist.xml")).unwrap();
+    assert!(retroloom::gamelist::read(&dir).is_err());
+}

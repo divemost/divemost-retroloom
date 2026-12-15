@@ -5,7 +5,7 @@ use crate::{
 };
 use roxmltree::{Document, Node};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -30,14 +30,16 @@ fn parse(xml: &str) -> io::Result<Document<'_>> {
     Ok(doc)
 }
 
-fn games<'a>(doc: &'a Document<'a>) -> io::Result<HashMap<String, Node<'a, 'a>>> {
-    let mut map = HashMap::new();
+fn games<'a>(doc: &'a Document<'a>) -> io::Result<BTreeMap<String, Node<'a, 'a>>> {
+    let mut map = BTreeMap::new();
     for node in doc
         .root_element()
         .children()
-        .filter(|n| n.has_tag_name("game"))
+        .filter(|n| n.tag_name().namespace().is_none() && n.has_tag_name("game"))
     {
-        let mut paths = node.children().filter(|n| n.has_tag_name("path"));
+        let mut paths = node
+            .children()
+            .filter(|n| n.tag_name().namespace().is_none() && n.has_tag_name("path"));
         let path = paths
             .next()
             .and_then(|n| n.text())
@@ -86,7 +88,10 @@ pub fn merge(original: &str, entries: &[GameEntry], replace: bool) -> io::Result
         {
             let tag = field.tag_name().name();
             let fragment = &additions[field.range()];
-            if let Some(prev) = old.children().find(|n| n.has_tag_name(tag)) {
+            if let Some(prev) = old
+                .children()
+                .find(|n| n.tag_name().namespace().is_none() && n.has_tag_name(tag))
+            {
                 if (replace || prev.text().is_none_or(|v| v.trim().is_empty()))
                     && prev.attributes().len() == 0
                     && prev.children().all(|n| n.is_text())

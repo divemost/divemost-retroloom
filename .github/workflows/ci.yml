@@ -22,7 +22,8 @@ jobs:
         run: |
           set -o pipefail
           cargo +stable test --all-targets --locked 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
-            tail -35 "$RUNNER_TEMP/tests.log" | while IFS= read -r line; do echo "::error::$line"; done
+            summary=$(tail -25 "$RUNNER_TEMP/tests.log" | tr -d '\r' | tr '\n' ' ')
+            echo "::error::${summary:0:3500}"
             exit 1
           }
   audit:

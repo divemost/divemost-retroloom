@@ -253,6 +253,7 @@ impl Desktop {
                 }
                 Ok(Message::Update(e)) => match e {
                     Event::Progress(p, s) => {
+                        self.info = s.clone();
                         self.started.insert(p.clone());
                         self.errors.remove(&p);
                         self.status.insert(p, s);
@@ -266,8 +267,15 @@ impl Desktop {
                         self.status.insert(p, "Select a member".into());
                     }
                     Event::Preview(dir, xml) => {
-                        self.preview
-                            .push_str(&format!("{}\n{}\n", dir.display(), xml));
+                        if self.preview.len() < 256 * 1024 {
+                            self.preview.push_str(&format!("{}\n", dir.display()));
+                            self.preview.push_str(
+                                &xml[..xml.floor_char_boundary(xml.len().min(256 * 1024))],
+                            );
+                            if self.preview.len() >= 256 * 1024 {
+                                self.preview.push_str("\nPreview truncated at 256 KiB.");
+                            }
+                        }
                     }
                     Event::Saved(_, Some(path)) => self.backups.push(path),
                     _ => {}
@@ -292,31 +300,36 @@ impl Desktop {
         let mut open = self.settings;
         Window::new("Settings")
             .open(&mut open)
-            .default_width(510.)
+            .default_size([540., 720.])
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.heading("ScreenScraper");
                 ui.label("Use official developer credentials and a personal account.");
-                Grid::new("account").spacing([18., 8.]).show(ui, |ui| {
-                    for (name, value, password) in [
-                        ("Developer ID", &mut self.account.developer_id, false),
-                        (
-                            "Developer password",
-                            &mut self.account.developer_password,
-                            true,
-                        ),
-                        ("Username", &mut self.account.username, false),
-                        ("Password", &mut self.account.password, true),
-                    ] {
-                        ui.label(name);
-                        ui.add(
-                            TextEdit::singleline(value)
-                                .password(password)
-                                .desired_width(300.),
-                        );
-                        ui.end_row();
-                    }
-                });
+                Grid::new("account")
+                    .max_col_width(315.)
+                    .spacing([18., 8.])
+                    .show(ui, |ui| {
+                        for (name, value, password) in [
+                            ("Developer ID", &mut self.account.developer_id, false),
+                            (
+                                "Developer password",
+                                &mut self.account.developer_password,
+                                true,
+                            ),
+                            ("Username", &mut self.account.username, false),
+                            ("Password", &mut self.account.password, true),
+                        ] {
+                            ui.label(name);
+                            ui.add(
+                                TextEdit::singleline(value)
+                                    .min_size(vec2(292., 28.))
+                                    .password(password)
+                                    .desired_width(300.),
+                            );
+                            ui.end_row();
+                        }
+                    });
                 ui.add_enabled_ui(self.job.is_none(), |ui| {
                     ui.horizontal(|ui| {
                         if ui.button("Save to keyring").clicked() {
@@ -357,7 +370,7 @@ impl Desktop {
                 ui.horizontal(|ui| {
                     ui.label("Language");
                     ui.selectable_value(&mut o.language, "en".into(), "English");
-                    ui.selectable_value(&mut o.language, "nl".into(), "Dutch → English");
+                    ui.selectable_value(&mut o.language, "nl".into(), "Dutch (English fallback)");
                 });
                 ui.horizontal(|ui| {
                     ui.label("Regions in order");
@@ -437,6 +450,14 @@ impl eframe::App for Desktop {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
+        if self.job.is_none()
+            && self.confirm.is_none()
+            && let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()))
+            && path.is_dir()
+        {
+            self.scan(path)
+        }
         let busy = self.job.is_some();
         let ready = !busy && self.confirm.is_none();
         Panel::top("tools")
@@ -630,7 +651,7 @@ impl eframe::App for Desktop {
                     ui.add_space(ui.available_height() * 0.32);
                     ui.vertical_centered(|ui| {
                         ui.heading("Open a ROM library");
-                        ui.label("Choose a roms folder or a mounted KNULLI card.");
+                        ui.label("Choose or drop a roms folder or a mounted KNULLI card.");
                         ui.label("Scanning reads your library without changing files.");
                         ui.add_space(12.);
                         if ui.add_enabled(ready, primary("Choose folder…")).clicked()
@@ -643,8 +664,10 @@ impl eframe::App for Desktop {
                 }
                 ui.horizontal(|ui| {
                     ui.heading("Library");
+                    let bg = ui.visuals().panel_fill;
                     ui.add(
                         TextEdit::singleline(&mut self.query)
+                            .background_color(bg)
                             .hint_text("Search games")
                             .desired_width(190.),
                     );
@@ -671,7 +694,14 @@ impl eframe::App for Desktop {
                     };
                     let enabled = ready && !indices.is_empty();
                     if ui
-                        .add_enabled(enabled, primary(format!("Scrape {} games", indices.len())))
+                        .add_enabled(
+                            enabled,
+                            primary(format!(
+                                "Scrape {} {}",
+                                indices.len(),
+                                if indices.len() == 1 { "game" } else { "games" }
+                            )),
+                        )
                         .clicked()
                     {
                         self.confirm = Some(games())
@@ -681,7 +711,10 @@ impl eframe::App for Desktop {
                         .clicked();
                     let retry = ui
                         .add_enabled(
-                            ready && !self.errors.is_empty(),
+                            ready
+                                && indices
+                                    .iter()
+                                    .any(|i| self.errors.contains(&self.rows[*i].rom.path)),
                             Button::new("Retry failed"),
                         )
                         .clicked();
@@ -699,8 +732,14 @@ impl eframe::App for Desktop {
                 ui.separator();
                 let width = (ui.available_width() - 100.) * 0.52;
                 ui.horizontal(|ui| {
-                    ui.add_sized([width, 20.], Label::new("ROM file"));
-                    ui.add_sized([65., 20.], Label::new("System"));
+                    ui.add_sized(
+                        [width, 20.],
+                        Button::new(RichText::new("ROM file").strong())
+                            .frame(false)
+                            .sense(Sense::hover())
+                            .right_text(""),
+                    );
+                    ui.add_sized([65., 20.], Label::new(RichText::new("System").strong()));
                     ui.strong("Status");
                 });
                 ui.separator();
@@ -726,6 +765,7 @@ impl eframe::App for Desktop {
                             .horizontal(|ui| {
                                 let button =
                                     Button::selectable(self.selected == Some(i), &row.filename)
+                                        .right_text("")
                                         .truncate();
                                 let clicked = ui
                                     .add_sized([width, 26.], button)
@@ -822,6 +862,14 @@ fn main() -> eframe::Result {
             ));
             cc.egui_ctx.set_theme(app.prefs.theme);
             cc.egui_ctx.all_styles_mut(|style| {
+                if style.visuals.dark_mode {
+                    style.visuals.extreme_bg_color = Color32::from_rgb(20, 25, 31);
+                    style.visuals.panel_fill = Color32::from_rgb(31, 39, 48);
+                    style.visuals.faint_bg_color = Color32::from_rgb(26, 33, 42);
+                    style.visuals.override_text_color = Some(Color32::from_rgb(226, 233, 238));
+                    style.visuals.weak_text_color = Some(Color32::from_rgb(166, 181, 191));
+                    style.visuals.selection.bg_fill = Color32::from_rgb(17, 97, 88);
+                }
                 style.spacing.item_spacing = vec2(9., 8.);
                 style.spacing.button_padding = vec2(10., 6.);
                 style.spacing.interact_size.y = 26.;
