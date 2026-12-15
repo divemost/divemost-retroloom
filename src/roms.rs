@@ -52,7 +52,11 @@ pub struct Fingerprint {
 }
 
 pub fn fingerprint(path: &Path) -> io::Result<Fingerprint> {
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
+    fingerprint_reader(file, u64::MAX)
+}
+
+pub(crate) fn fingerprint_reader(mut file: impl Read, limit: u64) -> io::Result<Fingerprint> {
     let mut crc = crc32fast::Hasher::new();
     let mut md5 = Md5::new();
     let mut sha1 = Sha1::new();
@@ -61,6 +65,7 @@ pub fn fingerprint(path: &Path) -> io::Result<Fingerprint> {
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 { break; }
+        if n as u64 > limit.saturating_sub(size) { return Err(io::Error::new(io::ErrorKind::InvalidData, "ROM exceeds size limit")); }
         let chunk = &buf[..n];
         crc.update(chunk);
         md5.update(chunk);
