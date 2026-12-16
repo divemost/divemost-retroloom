@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod log_panel;
 use eframe::egui::*;
 use retroloom::{
     engine::{self, Control, Event, Options, Policy, ScreenScraper},
@@ -47,6 +48,8 @@ struct Desktop {
     prefs: Preferences,
     account: Credentials,
     settings: bool,
+    settings_tab: usize,
+    activity: log_panel::LogPanel,
     root: PathBuf,
     rows: Vec<Row>,
     system: String,
@@ -118,6 +121,19 @@ fn library(
     Ok((root, rows))
 }
 
+fn saved_account(ctl: &Control) -> Result<(Credentials, Client), String> {
+    let credentials = Credentials::load().map_err(|e| {
+        ctl.log
+            .error("Cannot load saved account. Check Settings and your system keyring.");
+        e.to_string()
+    })?;
+    let client = Client::with_log(ctl.log.clone()).map_err(|e| {
+        ctl.log.error("Could not start the HTTP client.");
+        e.to_string()
+    })?;
+    Ok((credentials, client))
+}
+
 impl Desktop {
     fn start(
         &mut self,
@@ -130,7 +146,10 @@ impl Desktop {
             return;
         }
         self.info = info.into();
-        self.control = Arc::default();
+        self.control = Arc::new(Control {
+            log: self.activity.log.clone(),
+            ..Default::default()
+        });
         let ctl = self.control.clone();
         let (tx, rx) = mpsc::sync_channel(128);
         self.job = Some(rx);
@@ -165,8 +184,17 @@ impl Desktop {
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?;
-            let credentials = Credentials::load().map_err(|e| e.to_string())?;
-            let client = Client::new().map_err(|e| e.to_string())?;
+            ctl.log.note(if preview {
+                "Starting preview."
+            } else {
+                "Starting scrape."
+            });
+            ctl.log.note(if opt.filename_fallback {
+                "Filename fallback enabled."
+            } else {
+                "Filename fallback disabled."
+            });
+            let (credentials, client) = saved_account(&ctl)?;
             runtime.block_on(async {
                 ctl.interruptible(client.authenticate(&credentials))
                     .await
@@ -183,7 +211,20 @@ impl Desktop {
                     },
                 )
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    ctl.log
+                        .error("Library processing stopped. Check the status bar.");
+                    e.to_string()
+                })?;
+                ctl.log.note(if result.cancelled {
+                    "Cancelled."
+                } else if result.blocked {
+                    "Stopped by provider."
+                } else if result.failed > 0 {
+                    "Finished with errors."
+                } else {
+                    "Finished."
+                });
                 if result.systems_written > 0 && !ctl.stopped() {
                     let (root, rows) = library(root, aliases, &ctl)?;
                     let _ = tx.send(Message::Library(root, rows));
@@ -303,146 +344,180 @@ impl Desktop {
             }
         }
     }
+    fn account_settings(&mut self, ui: &mut Ui) {
+        ui.heading("ScreenScraper");
+        ui.label("Use official developer credentials and a personal account.");
+        Grid::new("account")
+            .max_col_width(315.)
+            .spacing([18., 8.])
+            .show(ui, |ui| {
+                for (name, value, password) in [
+                    ("Developer ID", &mut self.account.developer_id, false),
+                    (
+                        "Developer password",
+                        &mut self.account.developer_password,
+                        true,
+                    ),
+                    ("Username", &mut self.account.username, false),
+                    ("Password", &mut self.account.password, true),
+                ] {
+                    ui.label(name);
+                    ui.add(
+                        TextEdit::singleline(value)
+                            .min_size(vec2(292., 28.))
+                            .password(password)
+                            .desired_width(300.),
+                    );
+                    ui.end_row();
+                }
+            });
+        ui.add_enabled_ui(self.job.is_none(), |ui| {
+            ui.horizontal(|ui| {
+                if ui.add(primary("Save to keyring")).clicked() {
+                    let c = std::mem::take(&mut self.account);
+                    self.start("Saving…", move |_, _| {
+                        c.save()
+                            .map(|_| "Saved securely".into())
+                            .map_err(|e| e.to_string())
+                    })
+                }
+                if ui.button("Test saved account").clicked() {
+                    self.start("Connecting…", |_, ctl| {
+                        ctl.log.note("Testing saved account.");
+                        let (c, client) = saved_account(&ctl)?;
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|e| e.to_string())?
+                            .block_on(ctl.interruptible(client.authenticate(&c)))
+                            .ok_or("Cancelled")?
+                            .map_err(|e| e.to_string())?;
+                        Ok("Connected to ScreenScraper".into())
+                    })
+                }
+                if ui.button("Forget account").clicked() {
+                    self.start("Removing…", |_, _| {
+                        Credentials::forget()
+                            .map(|_| "Account removed".into())
+                            .map_err(|e| e.to_string())
+                    })
+                }
+            })
+        });
+        ui.add_space(4.);
+        ui.weak("Saved credentials stay in the system keyring. Fields clear after saving.");
+        ui.label(&self.info);
+    }
+    fn metadata_settings(&mut self, ui: &mut Ui) {
+        ui.heading("Game matching");
+        let o = &mut self.prefs.options;
+        ui.checkbox(&mut o.filename_fallback, "Try filename if hashes miss");
+        ui.weak("Filename matches can be inaccurate. Preview the game before saving.");
+        ui.add_space(8.);
+        ui.heading("Language and region");
+        ui.horizontal(|ui| {
+            ui.label("Language");
+            ui.selectable_value(&mut o.language, "en".into(), "English");
+            ui.selectable_value(&mut o.language, "nl".into(), "Dutch (English fallback)");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Regions in order");
+            ui.text_edit_singleline(&mut o.regions);
+        });
+        ui.weak("Enter region codes in priority order, separated by commas.");
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            ui.label("Folder aliases");
+            ui.add(
+                TextEdit::singleline(&mut self.prefs.aliases)
+                    .hint_text("advance=gba,genesis=megadrive"),
+            );
+        });
+        ui.weak("Rescan after changing folder aliases.");
+    }
+    fn artwork_settings(&mut self, ui: &mut Ui) {
+        let o = &mut self.prefs.options;
+        ui.heading("Artwork and video");
+        ui.checkbox(&mut o.media_only, "Media only for listed games");
+        ui.horizontal_wrapped(|ui| {
+            for (kind, name) in [
+                (MediaKind::Box2d, "2D box"),
+                (MediaKind::Box3d, "3D box"),
+                (MediaKind::Screenshot, "Screenshot"),
+                (MediaKind::Wheel, "Logo"),
+                (MediaKind::Fanart, "Fanart"),
+                (MediaKind::Video, "Video"),
+            ] {
+                let mut selected = o.kinds.contains(&kind);
+                if ui.checkbox(&mut selected, name).changed() {
+                    o.kinds.retain(|v| *v != kind);
+                    if selected {
+                        o.kinds.push(kind)
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Preferred width");
+            for (width, name) in [(0, "Auto"), (320, "320"), (640, "640"), (1280, "1280")] {
+                ui.selectable_value(&mut o.width, width, name);
+            }
+        });
+        ui.weak("Clear all media types to download metadata only.");
+    }
+    fn library_settings(&mut self, ui: &mut Ui) {
+        let o = &mut self.prefs.options;
+        ui.heading("KNULLI / Batocera · gamelist.xml");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut o.policy, Policy::Skip, "Skip listed");
+            ui.selectable_value(&mut o.policy, Policy::Fill, "Fill gaps");
+            ui.selectable_value(&mut o.policy, Policy::Replace, "Replace scraped fields");
+        });
+        ui.weak("Retroloom backs up existing gamelists before writing changes.");
+        ui.add_space(10.);
+        ui.heading("Appearance");
+        ui.horizontal(|ui| {
+            ui.label("Theme");
+            for (theme, name) in [
+                (ThemePreference::System, "System"),
+                (ThemePreference::Light, "Light"),
+                (ThemePreference::Dark, "Dark"),
+            ] {
+                if ui
+                    .selectable_value(&mut self.prefs.theme, theme, name)
+                    .changed()
+                {
+                    ui.ctx().set_theme(theme)
+                }
+            }
+        });
+    }
     fn preferences(&mut self, ctx: &Context) {
         let mut open = self.settings;
         Window::new("Settings")
             .open(&mut open)
-            .default_size([540., 720.])
+            .default_size([556., 394.])
+            .collapsible(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.heading("ScreenScraper");
-                ui.label("Use official developer credentials and a personal account.");
-                Grid::new("account")
-                    .max_col_width(315.)
-                    .spacing([18., 8.])
-                    .show(ui, |ui| {
-                        for (name, value, password) in [
-                            ("Developer ID", &mut self.account.developer_id, false),
-                            (
-                                "Developer password",
-                                &mut self.account.developer_password,
-                                true,
-                            ),
-                            ("Username", &mut self.account.username, false),
-                            ("Password", &mut self.account.password, true),
-                        ] {
-                            ui.label(name);
-                            ui.add(
-                                TextEdit::singleline(value)
-                                    .min_size(vec2(292., 28.))
-                                    .password(password)
-                                    .desired_width(300.),
-                            );
-                            ui.end_row();
-                        }
-                    });
-                ui.add_enabled_ui(self.job.is_none(), |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.button("Save to keyring").clicked() {
-                            let c = std::mem::take(&mut self.account);
-                            self.start("Saving…", move |_, _| {
-                                c.save()
-                                    .map(|_| "Saved securely".into())
-                                    .map_err(|e| e.to_string())
-                            })
-                        }
-                        if ui.button("Test saved account").clicked() {
-                            self.start("Connecting…", |_, ctl| {
-                                let c = Credentials::load().map_err(|e| e.to_string())?;
-                                let client = Client::new().map_err(|e| e.to_string())?;
-                                tokio::runtime::Builder::new_current_thread()
-                                    .enable_all()
-                                    .build()
-                                    .map_err(|e| e.to_string())?
-                                    .block_on(ctl.interruptible(client.authenticate(&c)))
-                                    .ok_or("Cancelled")?
-                                    .map_err(|e| e.to_string())?;
-                                Ok("Connected to ScreenScraper".into())
-                            })
-                        }
-                        if ui.button("Forget account").clicked() {
-                            self.start("Removing…", |_, _| {
-                                Credentials::forget()
-                                    .map(|_| "Account removed".into())
-                                    .map_err(|e| e.to_string())
-                            })
-                        }
-                    })
-                });
-                ui.label(&self.info);
-                ui.separator();
-                ui.heading("Metadata");
-                let o = &mut self.prefs.options;
+                ui.set_min_size(vec2(518., 340.));
                 ui.horizontal(|ui| {
-                    ui.label("Language");
-                    ui.selectable_value(&mut o.language, "en".into(), "English");
-                    ui.selectable_value(&mut o.language, "nl".into(), "Dutch (English fallback)");
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Regions in order");
-                    ui.text_edit_singleline(&mut o.regions);
-                });
-                ui.checkbox(
-                    &mut o.filename_fallback,
-                    "Try filename if hashes miss (less accurate)",
-                );
-                ui.horizontal(|ui| {
-                    ui.label("Folder aliases");
-                    ui.add(
-                        TextEdit::singleline(&mut self.prefs.aliases)
-                            .hint_text("advance=gba,genesis=megadrive"),
-                    );
-                });
-                ui.separator();
-                ui.heading("Artwork and video");
-                ui.checkbox(&mut o.media_only, "Media only for listed games");
-                ui.horizontal_wrapped(|ui| {
-                    for (kind, name) in [
-                        (MediaKind::Box2d, "2D box"),
-                        (MediaKind::Box3d, "3D box"),
-                        (MediaKind::Screenshot, "Screenshot"),
-                        (MediaKind::Wheel, "Logo"),
-                        (MediaKind::Fanart, "Fanart"),
-                        (MediaKind::Video, "Video"),
-                    ] {
-                        let mut selected = o.kinds.contains(&kind);
-                        if ui.checkbox(&mut selected, name).changed() {
-                            o.kinds.retain(|v| *v != kind);
-                            if selected {
-                                o.kinds.push(kind)
-                            }
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Preferred width");
-                    for (width, name) in [(0, "Auto"), (320, "320"), (640, "640"), (1280, "1280")] {
-                        ui.selectable_value(&mut o.width, width, name);
+                    for (i, title) in ["Account", "Metadata", "Artwork & video", "Library & theme"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        ui.selectable_value(&mut self.settings_tab, i, title);
                     }
                 });
                 ui.separator();
-                ui.heading("KNULLI / Batocera · gamelist.xml");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut o.policy, Policy::Skip, "Skip listed");
-                    ui.selectable_value(&mut o.policy, Policy::Fill, "Fill gaps");
-                    ui.selectable_value(&mut o.policy, Policy::Replace, "Replace scraped fields");
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Theme");
-                    for (theme, name) in [
-                        (ThemePreference::System, "System"),
-                        (ThemePreference::Light, "Light"),
-                        (ThemePreference::Dark, "Dark"),
-                    ] {
-                        if ui
-                            .selectable_value(&mut self.prefs.theme, theme, name)
-                            .changed()
-                        {
-                            ctx.set_theme(theme)
-                        }
-                    }
-                });
+                ui.add_space(4.);
+                match self.settings_tab {
+                    0 => self.account_settings(ui),
+                    1 => self.metadata_settings(ui),
+                    2 => self.artwork_settings(ui),
+                    _ => self.library_settings(ui),
+                }
             });
         if !open {
             self.account = Credentials::default()
@@ -469,11 +544,7 @@ impl eframe::App for Desktop {
         let busy = self.job.is_some();
         let ready = !busy && self.confirm.is_none();
         Panel::top("tools")
-            .frame(
-                Frame::new()
-                    .fill(Color32::from_rgb(25, 45, 62))
-                    .inner_margin(12),
-            )
+            .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(12))
             .show(ui, |ui| {
                 ui.set_min_height(32.);
                 ui.horizontal(|ui| {
@@ -484,7 +555,7 @@ impl eframe::App for Desktop {
                         RichText::new("Retroloom")
                             .size(21.)
                             .strong()
-                            .color(Color32::WHITE),
+                            .color(ui.visuals().strong_text_color()),
                     );
                     ui.add_space(16.);
                     if ui.add_enabled(ready, primary("Open library…")).clicked()
@@ -505,12 +576,16 @@ impl eframe::App for Desktop {
                         if ui.button("Settings").clicked() {
                             self.settings = true
                         }
+                        if ui
+                            .add(Button::new("API log").selected(self.activity.open))
+                            .on_hover_text("Show ScreenScraper requests and responses")
+                            .clicked()
+                        {
+                            self.activity.open = !self.activity.open;
+                        }
                         ui.add(
-                            Label::new(
-                                RichText::new(self.root.display().to_string())
-                                    .color(Color32::LIGHT_GRAY),
-                            )
-                            .truncate(),
+                            Label::new(RichText::new(self.root.display().to_string()).weak())
+                                .truncate(),
                         );
                     });
                 });
@@ -521,6 +596,9 @@ impl eframe::App for Desktop {
                 if busy {
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {
+                            if self.total > 0 {
+                                self.activity.log.note("Cancellation requested.");
+                            }
                             self.control.stop.store(true, Ordering::Relaxed)
                         }
                         if self.total > 0 {
@@ -545,6 +623,12 @@ impl eframe::App for Desktop {
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.label(&self.info);
+                    if !self.activity.open
+                        && (!self.errors.is_empty() || self.info.starts_with("Stopped"))
+                        && ui.link("View API log").clicked()
+                    {
+                        self.activity.open = true;
+                    }
                     if !self.backups.is_empty() {
                         ui.menu_button("Backups", |ui| {
                             for p in &self.backups {
@@ -554,6 +638,7 @@ impl eframe::App for Desktop {
                     }
                 });
             });
+        self.activity.show(ui);
         if !self.rows.is_empty() {
             Panel::left("systems")
                 .exact_size(162.)
@@ -563,48 +648,43 @@ impl eframe::App for Desktop {
                         .inner_margin(14),
                 )
                 .show(ui, |ui| {
-                    ui.strong("Systems");
+                    ui.heading("Systems");
                     ui.add_space(8.);
                     let mut counts = BTreeMap::new();
                     for row in &self.rows {
                         *counts.entry(row.rom.system.clone()).or_insert(0usize) += 1;
                     }
-                    if ui
-                        .selectable_value(
-                            &mut self.system,
-                            String::new(),
-                            format!("All games   {}", self.rows.len()),
-                        )
-                        .changed()
-                    {
-                        self.selected = None;
-                    }
-                    for (system, n) in counts {
-                        if ui
-                            .selectable_value(
-                                &mut self.system,
-                                system.clone(),
-                                format!("{}   {n}", system.to_uppercase()),
-                            )
-                            .changed()
+                    ScrollArea::vertical().show(ui, |ui| {
+                        for (system, n) in
+                            std::iter::once((String::new(), self.rows.len())).chain(counts)
                         {
-                            self.selected = None;
+                            let name = if system.is_empty() {
+                                "All games".into()
+                            } else {
+                                system.to_uppercase()
+                            };
+                            let button = Button::selectable(self.system == system, name)
+                                .right_text(n.to_string())
+                                .truncate();
+                            if ui.add_sized([ui.available_width(), 31.], button).clicked() {
+                                self.system = system;
+                                self.selected = None;
+                            }
                         }
-                    }
+                    });
                 });
             Panel::right("details")
                 .exact_size(252.)
                 .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(16))
                 .show(ui, |ui| {
-                    ui.strong("Game details");
+                    ui.heading("Game details");
+                    ScrollArea::vertical().show(ui, |ui| {
                     ui.add_space(10.);
                     if let Some(i) = self.selected {
                         let r = &self.rows[i];
                         let rom = r.rom.clone();
                         if let Some(texture) = &self.texture {
                             ui.add(Image::new(texture).max_size(vec2(216., 224.)));
-                        } else {
-                            ui.weak("No artwork loaded");
                         }
                         ui.add_space(8.);
                         ui.heading(if r.title.is_empty() {
@@ -612,11 +692,18 @@ impl eframe::App for Desktop {
                         } else {
                             &r.title
                         });
-                        ui.label(&r.filename);
+                        if !r.title.is_empty() { ui.weak(&r.filename); }
                         ui.label(rom.system.to_uppercase());
                         ui.separator();
                         if let Some(text) = self.status.get(&rom.path) {
-                            ui.label(text);
+                            if self.errors.contains(&rom.path) {
+                                ui.colored_label(ui.visuals().error_fg_color, text);
+                                if ui.link("View API log").clicked() {
+                                    self.activity.open = true;
+                                }
+                            } else {
+                                ui.label(text);
+                            }
                         }
                         if let Some(choices) = self.members.get(&rom.path) {
                             let choice = self
@@ -667,8 +754,9 @@ impl eframe::App for Desktop {
                             self.confirm = Some(vec![rom])
                         }
                     } else {
-                        ui.label("Select a game to see its artwork and scrape it individually.");
+                        ui.weak("Select a ROM to view its artwork, preview metadata or scrape one game.");
                     }
+                    });
                 });
         }
         CentralPanel::default()
@@ -679,11 +767,14 @@ impl eframe::App for Desktop {
             )
             .show(ui, |ui| {
                 if self.rows.is_empty() {
-                    ui.add_space(ui.available_height() * 0.32);
+                    ui.add_space(((ui.available_height() - 208.) * 0.44).max(0.));
                     ui.vertical_centered(|ui| {
-                        ui.heading("Open a ROM library");
-                        ui.label("Choose or drop a roms folder or a mounted KNULLI card.");
-                        ui.label("Scanning reads your library without changing files.");
+                        if let Some(logo) = &self.logo {
+                            ui.add(Image::new(logo).fit_to_exact_size(vec2(62., 62.)));
+                        }
+                        ui.label(RichText::new("Open a ROM library").strong().size(24.));
+                        ui.label("Drop a roms folder or mounted KNULLI card here.");
+                        ui.weak("Scanning leaves your files unchanged.");
                         ui.add_space(12.);
                         if ui.add_enabled(ready, primary("Choose folder…")).clicked()
                             && let Some(path) = rfd::FileDialog::new().pick_folder()
@@ -694,14 +785,16 @@ impl eframe::App for Desktop {
                     return;
                 }
                 ui.horizontal(|ui| {
-                    ui.heading("Library");
-                    let bg = ui.visuals().panel_fill;
-                    ui.add(
-                        TextEdit::singleline(&mut self.query)
-                            .background_color(bg)
-                            .hint_text("Search games")
-                            .desired_width(190.),
-                    );
+                    ui.label(RichText::new("Library").strong().size(21.));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let bg = ui.visuals().panel_fill;
+                        ui.add(
+                            TextEdit::singleline(&mut self.query)
+                                .background_color(bg)
+                                .hint_text("Search games")
+                                .desired_width(208.),
+                        );
+                    });
                 });
                 let q = self.query.to_lowercase();
                 let indices: Vec<_> = self
@@ -761,20 +854,18 @@ impl eframe::App for Desktop {
                     }
                 });
                 ui.separator();
-                let width = (ui.available_width() - 100.) * 0.52;
+                let width = ((ui.available_width() - 120.) * 0.49).clamp(150., 530.);
+                let cell = |text| Label::new(text).halign(Align::Min).truncate();
                 ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [width, 20.],
-                        Button::new(RichText::new("ROM file").strong())
-                            .frame(false)
-                            .sense(Sense::hover())
-                            .right_text(""),
-                    );
-                    ui.add_sized([65., 20.], Label::new(RichText::new("System").strong()));
-                    ui.strong("Status");
+                    ui.add_sized([width, 20.], cell(RichText::new("  ROM file").weak()));
+                    ui.add_sized([100., 20.], cell(RichText::new("System").weak()));
+                    ui.weak("Status");
                 });
                 ui.separator();
-                ScrollArea::vertical().show_rows(ui, 26., indices.len(), |ui, range| {
+                if indices.is_empty() {
+                    ui.weak("No games match this search and system.");
+                }
+                ScrollArea::vertical().show_rows(ui, 30., indices.len(), |ui, range| {
                     for &i in &indices[range] {
                         let row = &self.rows[i];
                         let path = &row.rom.path;
@@ -799,10 +890,13 @@ impl eframe::App for Desktop {
                                         .right_text("")
                                         .truncate();
                                 let clicked = ui
-                                    .add_sized([width, 26.], button)
+                                    .add_sized([width, 30.], button)
                                     .on_hover_text(&row.filename)
                                     .clicked();
-                                ui.add_sized([65., 26.], Label::new(row.rom.system.to_uppercase()));
+                                ui.add_sized(
+                                    [100., 30.],
+                                    cell(RichText::new(row.rom.system.to_uppercase()).size(13.)),
+                                );
                                 ui.add(Label::new(RichText::new(label).color(color)).truncate())
                                     .on_hover_text(label);
                                 clicked
@@ -903,7 +997,22 @@ fn main() -> eframe::Result {
                     style.visuals.override_text_color = Some(Color32::from_rgb(226, 233, 238));
                     style.visuals.weak_text_color = Some(Color32::from_rgb(166, 181, 191));
                     style.visuals.selection.bg_fill = Color32::from_rgb(17, 97, 88);
+                    style.visuals.window_fill = style.visuals.panel_fill;
+                    style.visuals.error_fg_color = Color32::from_rgb(255, 142, 135);
+                    style.visuals.warn_fg_color = Color32::from_rgb(248, 192, 106);
+                    style.visuals.hyperlink_color = Color32::from_rgb(99, 222, 196);
+                    style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(48, 62, 75);
+                    style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(60, 79, 94);
+                } else {
+                    style.visuals.panel_fill = Color32::from_rgb(239, 244, 246);
+                    style.visuals.faint_bg_color = Color32::from_rgb(230, 238, 241);
+                    style.visuals.selection.bg_fill = Color32::from_rgb(183, 231, 220);
+                    style.visuals.error_fg_color = Color32::from_rgb(171, 40, 35);
+                    style.visuals.warn_fg_color = Color32::from_rgb(132, 72, 10);
+                    style.visuals.weak_text_color = Some(Color32::from_rgb(69, 89, 105));
+                    style.visuals.hyperlink_color = ACCENT;
                 }
+                style.spacing.window_margin = Margin::same(16);
                 style.spacing.item_spacing = vec2(9., 8.);
                 style.spacing.button_padding = vec2(10., 6.);
                 style.spacing.interact_size.y = 26.;
