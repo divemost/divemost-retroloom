@@ -63,6 +63,20 @@ enum RowState {
     Failed,
 }
 
+/// The outcome of a game's last run, kept until it runs again. Drives the
+/// "Needs attention" scope and the list's "Last run" column, never status text.
+#[derive(Clone, Copy, PartialEq)]
+enum Note {
+    /// Skipped by the library policy.
+    Skipped,
+    /// Skipped because it's listed under a path Retroloom can't match.
+    Shadowed,
+    /// Waiting for an archive member or provider match to be chosen.
+    Choose,
+    /// Prepared, but a media type couldn't be downloaded or saved.
+    MediaIssue,
+}
+
 /// Success green, tuned per theme for contrast against the list background.
 fn success_color(visuals: &Visuals) -> Color32 {
     if visuals.dark_mode {
@@ -102,6 +116,7 @@ struct Desktop {
     selected: Option<usize>,
     status: HashMap<PathBuf, String>,
     errors: HashSet<PathBuf>,
+    notes: HashMap<PathBuf, Note>,
     members: HashMap<PathBuf, Vec<String>>,
     matches: HashMap<PathBuf, Vec<String>>,
     control: Arc<Control>,
@@ -428,12 +443,10 @@ impl Desktop {
             Scope::Attention => {
                 matches!(self.art.cover(i), Art::Missing | Art::Unreadable)
                     || self.errors.contains(path)
-                    || self.status.get(path).is_some_and(|s| {
-                        s.starts_with("Select ")
-                            || s.contains("unavailable (")
-                            || s.contains("not saved (")
-                            || s.starts_with("Skipped ·")
-                    })
+                    || matches!(
+                        self.notes.get(path),
+                        Some(Note::Shadowed | Note::Choose | Note::MediaIssue)
+                    )
             }
         }
     }
@@ -469,6 +482,7 @@ impl Desktop {
                         self.preview.clear();
                         self.status.clear();
                         self.errors.clear();
+                        self.notes.clear();
                         self.members.clear();
                         self.matches.clear();
                         self.prefs.options.matches.clear();
@@ -514,6 +528,7 @@ impl Desktop {
                         self.info = s.clone();
                         self.started.insert(p.clone());
                         self.errors.remove(&p);
+                        self.notes.remove(&p);
                         // A game that moved on without a result (skipped by policy)
                         // loses its spinner when the next one starts.
                         if self.current.as_ref() != Some(&p) {
@@ -548,12 +563,14 @@ impl Desktop {
                         self.current = None;
                         self.progress.remove(&p);
                         self.matches.insert(p.clone(), names);
+                        self.notes.insert(p.clone(), Note::Choose);
                         self.status.insert(p, "Select a provider match".into());
                     }
                     Event::Choose(p, names) => {
                         self.current = None;
                         self.progress.remove(&p);
                         self.members.insert(p.clone(), names);
+                        self.notes.insert(p.clone(), Note::Choose);
                         self.status.insert(p, "Select a member".into());
                     }
                     Event::Preview(dir, xml) => {
@@ -568,6 +585,19 @@ impl Desktop {
                         }
                     }
                     Event::Saved(_, Some(path)) => self.backups.push(path),
+                    Event::Skipped(p, shadowed) => {
+                        self.notes.insert(
+                            p,
+                            if shadowed {
+                                Note::Shadowed
+                            } else {
+                                Note::Skipped
+                            },
+                        );
+                    }
+                    Event::MediaIssue(p) => {
+                        self.notes.insert(p, Note::MediaIssue);
+                    }
                     _ => {}
                 },
                 Ok(Message::AccountSaved) => {
@@ -1030,6 +1060,54 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attention_follows_typed_outcomes_not_status_text() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("gba");
+        std::fs::create_dir(&dir).unwrap();
+        for name in ["a", "b", "c", "d"] {
+            std::fs::write(dir.join(format!("{name}.gba")), b"abc").unwrap();
+        }
+        let (root, rows) = library(d.path().into(), String::new(), &Control::default()).unwrap();
+        let mut app = Desktop {
+            root,
+            rows,
+            ..Default::default()
+        };
+        let path = |i: usize| app.rows[i].rom.path.clone();
+        let (a, b, c, e) = (path(0), path(1), path(2), path(3));
+        let (tx, rx) = mpsc::sync_channel(32);
+        for event in [
+            // Wording that used to count as a problem, without a typed outcome.
+            Event::Progress(
+                a.clone(),
+                "Skipped · Select a member · cover unavailable (x)".into(),
+            ),
+            Event::Skipped(a.clone(), false),
+            Event::Progress(b.clone(), "Done".into()),
+            Event::Skipped(b.clone(), true),
+            Event::Progress(c.clone(), "Done".into()),
+            Event::MediaIssue(c.clone()),
+            Event::Choose(e.clone(), vec!["x.gba".into()]),
+        ] {
+            tx.send(Message::Update(event)).unwrap();
+        }
+        app.job = Some(rx);
+        app.poll(&Context::default());
+        let attention: Vec<bool> = (0..4).map(|i| app.in_scope(i, Scope::Attention)).collect();
+        assert_eq!(attention, [false, true, true, true]);
+        assert_eq!(app.last_run(0).1, "Skipped");
+        assert_eq!(app.last_run(3).1, "Review");
+        // Running a game again clears its outcome.
+        tx.send(Message::Update(Event::Progress(
+            b.clone(),
+            "Hashing…".into(),
+        )))
+        .unwrap();
+        app.poll(&Context::default());
+        assert!(!app.in_scope(1, Scope::Attention));
+    }
+
     #[test]
     fn scan_card_and_import_details() {
         let d = tempfile::tempdir().unwrap();

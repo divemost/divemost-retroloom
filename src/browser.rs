@@ -90,20 +90,16 @@ pub fn placeholder(ui: &Ui, r: Rect, label: &str, loading: bool) {
 impl Desktop {
     pub fn last_run(&self, i: usize) -> (&'static str, &'static str) {
         let path = &self.rows[i].rom.path;
-        let msg = self
-            .status
-            .get(path)
-            .map(String::as_str)
-            .unwrap_or_default();
+        let note = self.notes.get(path).copied();
         match self.progress.get(path) {
             Some(RowState::Saved) => (ic::CHECK, "Saved"),
             Some(RowState::Failed) => (ic::X, "Failed"),
             Some(RowState::Prepared) if self.previewing => (ic::EYE, "Preview"),
             Some(RowState::Prepared) => (ic::CHECK, "Prepared"),
-            _ if msg.starts_with("Skipped") => (ic::MINUS, "Skipped"),
+            _ if matches!(note, Some(Note::Skipped | Note::Shadowed)) => (ic::MINUS, "Skipped"),
             Some(RowState::Working) => ("", "Working"),
             _ if self.errors.contains(path) => (ic::X, "Failed"),
-            _ if msg.starts_with("Select ") => (ic::TRIANGLE_ALERT, "Review"),
+            _ if note == Some(Note::Choose) => (ic::TRIANGLE_ALERT, "Review"),
             _ => (ic::MINUS, "Idle"),
         }
     }

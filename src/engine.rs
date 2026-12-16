@@ -153,20 +153,29 @@ pub fn import_cover(
         .and_then(|s| s.to_str())
         .unwrap_or("game");
     roms::check_cancel(&ctl.stop)?;
-    let stored = media::store(&dir, &format!("{stem}-thumb"), bytes, false, &ctl.stop)
-        .map_err(|e| io::Error::other(format!("Cannot import this cover ({e:?})")))?;
-    let entry = GameEntry {
-        rom: key.clone(),
-        thumbnail: Some(stored.clone()),
-        ..Default::default()
+    let (stored, created) =
+        media::place(&dir, &format!("{stem}-thumb"), bytes, false, &ctl.stop)
+            .map_err(|e| io::Error::other(format!("Cannot import this cover ({e:?})")))?;
+    let publish = || {
+        let entry = GameEntry {
+            rom: key.clone(),
+            thumbnail: Some(stored.clone()),
+            ..Default::default()
+        };
+        let after = gamelist::merge_with(xml, folder, &[entry], |tag, _| tag == "thumbnail")?;
+        verify_cover(&after, folder, &key, &stored)?;
+        roms::check_cancel(&ctl.stop)?;
+        if after == xml {
+            return Ok(None);
+        }
+        gamelist::commit(&dir, before.as_deref(), &after)
     };
-    let after = gamelist::merge_with(xml, folder, &[entry], |tag, _| tag == "thumbnail")?;
-    verify_cover(&after, folder, &key, &stored)?;
-    roms::check_cancel(&ctl.stop)?;
-    if after == xml {
-        return Ok(None);
+    let result = publish();
+    // Don't leave an unreferenced image behind. A reused identical file stays.
+    if result.is_err() && created {
+        let _ = std::fs::remove_file(dir.join(&stored));
     }
-    gamelist::commit(&dir, before.as_deref(), &after)
+    result
 }
 
 fn verify_cover(xml: &str, folder: Option<&str>, key: &str, stored: &str) -> io::Result<()> {
@@ -215,6 +224,11 @@ pub enum Event {
     /// A system's games were written (or needed no change). Not sent for previews
     /// or after cancellation.
     SystemDone(PathBuf),
+    /// The game was skipped. `true` when it needs the user's attention (listed under
+    /// a path Retroloom can't match) rather than being skipped by policy.
+    Skipped(PathBuf, bool),
+    /// The game was prepared, but a media type couldn't be downloaded or saved.
+    MediaIssue(PathBuf),
 }
 #[derive(Default, Debug)]
 pub struct Summary {
@@ -285,6 +299,14 @@ pub fn missing_file(dir: &Path, value: &str) -> bool {
 }
 
 impl MediaKind {
+    pub const ALL: [MediaKind; 6] = [
+        MediaKind::Box2d,
+        MediaKind::Box3d,
+        MediaKind::Screenshot,
+        MediaKind::Wheel,
+        MediaKind::Fanart,
+        MediaKind::Video,
+    ];
     pub fn tag(self) -> &'static str {
         match self {
             Self::Screenshot => "image",
@@ -316,6 +338,23 @@ impl MediaKind {
             Self::Video => &mut e.video,
         }
     }
+}
+
+/// Media types listed for a game whose file is gone: deleted to scrape it again or
+/// lost with a card. Fill looks these games up again and restores the files, even
+/// when the type isn't selected in Settings and the game has a scrape marker.
+fn broken_media(dir: &Path, existing: Option<&HashMap<String, String>>) -> Vec<MediaKind> {
+    let Some(fields) = existing else {
+        return Vec::new();
+    };
+    MediaKind::ALL
+        .into_iter()
+        .filter(|kind| {
+            fields
+                .get(kind.tag())
+                .is_some_and(|path| !path.is_empty() && missing_file(dir, path))
+        })
+        .collect()
 }
 
 enum Problem {
@@ -627,7 +666,18 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         if let Some(path) = duplicate {
             note.push_str(&format!(" · duplicate of {}", path.display()))
         }
-        for &kind in &opt.kinds {
+        let mut kinds = opt.kinds.clone();
+        // Fill restores deleted media. Replace, metadata refresh and cover repair
+        // keep to their own media types.
+        if opt.policy == Policy::Fill {
+            for kind in broken_media(dir, existing) {
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+        }
+        let mut media_issue = false;
+        for &kind in &kinds {
             ctl.wait().await;
             roms::check_cancel(&ctl.stop)?;
             if opt.policy != Policy::Replace
@@ -664,6 +714,7 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                     ctl.log.failure(&e);
                     ctl.log.warning("Media skipped. Game metadata is kept.");
                     note.push_str(&format!(" · {} unavailable ({e})", kind.tag()));
+                    media_issue = true;
                     continue;
                 }
             };
@@ -688,6 +739,7 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                     });
                     ctl.log.warning("Media skipped. Game metadata is kept.");
                     note.push_str(&format!(" · {} not saved ({e:?})", kind.tag()));
+                    media_issue = true;
                 }
             }
         }
@@ -697,6 +749,9 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             ));
         }
         (self.send)(status(note));
+        if media_issue {
+            (self.send)(Event::MediaIssue(rom.path.clone()));
+        }
         Ok(entry)
     }
 }
@@ -718,6 +773,9 @@ fn skip(
 ) -> Option<Skip> {
     if existing.is_none() && unresolved.iter().any(|p| gamelist::shadows(p, key)) {
         return Some(Skip::Shadowed);
+    }
+    if settings.policy == Policy::Fill && !broken_media(dir, existing).is_empty() {
+        return None;
     }
     // A ScreenScraper marker (written by Retroloom or by EmulationStation's
     // scraper) means the game was already looked up. Media-only runs ignore it.
@@ -801,6 +859,7 @@ pub async fn run(
                     rom.path.clone(),
                     "Skipped · listed in gamelist.xml under a path Retroloom can't match".into(),
                 ));
+                (batch.send)(Event::Skipped(rom.path.clone(), true));
                 continue;
             }
             if skips[k] == Some(Skip::Policy) {
@@ -817,6 +876,7 @@ pub async fn run(
                 control.log.note(reason);
                 summary.skipped += 1;
                 (batch.send)(Event::Progress(rom.path.clone(), reason.into()));
+                (batch.send)(Event::Skipped(rom.path.clone(), false));
                 continue;
             }
             let local = match next.take() {
@@ -885,9 +945,10 @@ pub async fn run(
             break;
         }
         if !entries.is_empty() {
+            // A reference to a missing file is replaced for any media type, selected or not.
             let after = gamelist::merge_with(xml, folder, &entries, |tag, value| {
                 settings.policy == Policy::Replace
-                    || (settings.kinds.iter().any(|k| k.tag() == tag) && missing_file(&dir, value))
+                    || (MediaKind::ALL.iter().any(|k| k.tag() == tag) && missing_file(&dir, value))
             })?;
             if settings.repair_cover {
                 for entry in &entries {

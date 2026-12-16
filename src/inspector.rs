@@ -600,9 +600,13 @@ fn open_external(path: &std::path::Path) -> Result<(), String> {
     let command = "open";
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let command = "xdg-open";
-    std::process::Command::new(command)
-        .arg(path)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let mut process = std::process::Command::new(command);
+    // Explorer splits its arguments at commas unless the path is quoted, and the
+    // standard library only quotes paths with spaces. Windows paths can't contain `"`.
+    #[cfg(target_os = "windows")]
+    std::os::windows::process::CommandExt::raw_arg(&mut process, format!("\"{}\"", path.display()));
+    #[cfg(not(target_os = "windows"))]
+    process.arg(path);
+    process.spawn().map_err(|e| e.to_string())?;
     Ok(())
 }

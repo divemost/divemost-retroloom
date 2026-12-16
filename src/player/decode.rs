@@ -126,10 +126,15 @@ pub fn parse(bytes: Vec<u8>, clock: &SharedClock) -> Result<Clip> {
     let unit = base.numer.get() as f64 / base.denom.get() as f64;
     let mut audio = format.default_track(TrackType::Audio).and_then(|track| {
         let params = track.codec_params.as_ref()?.audio()?;
+        let base = track.time_base?;
         let dec = symphonia::default::get_codecs()
             .make_audio_decoder(params, &Default::default())
             .ok()?;
-        Some((track.id, dec))
+        Some((
+            track.id,
+            dec,
+            base.numer.get() as f64 / base.denom.get() as f64,
+        ))
     });
     let mut clip = Clip {
         samples: vec![],
@@ -175,8 +180,9 @@ pub fn parse(bytes: Vec<u8>, clock: &SharedClock) -> Result<Clip> {
             if clip.duration > 300. || clip.samples.len() > 36_000 {
                 return Err(LIMIT);
             }
-        } else if let Some((id, decoder)) = &mut audio
+        } else if let Some((id, decoder, unit)) = &mut audio
             && packet.track_id == *id
+            // A packet that fails to decode leaves a gap, filled by the next one's timestamp.
             && let Ok(buf) = decoder.decode(&packet)
         {
             let channels = buf.spec().channels().count();
@@ -186,8 +192,8 @@ pub fn parse(bytes: Vec<u8>, clock: &SharedClock) -> Result<Clip> {
                 rate,
                 samples: vec![],
             });
-            let len = pcm.samples.len();
-            let new_len = len + buf.samples_interleaved();
+            let start = audio_start(pcm.samples.len(), packet.pts.get(), *unit, rate, channels);
+            let new_len = start.saturating_add(buf.samples_interleaved());
             if !(1..=2).contains(&channels)
                 || !(8000..=48000).contains(&rate)
                 || channels != pcm.channels
@@ -198,7 +204,7 @@ pub fn parse(bytes: Vec<u8>, clock: &SharedClock) -> Result<Clip> {
                 clip.audio = None;
             } else {
                 pcm.samples.resize(new_len, 0);
-                buf.copy_to_slice_interleaved(&mut pcm.samples[len..]);
+                buf.copy_to_slice_interleaved(&mut pcm.samples[start..]);
             }
         }
     }
@@ -206,6 +212,18 @@ pub fn parse(bytes: Vec<u8>, clock: &SharedClock) -> Result<Clip> {
         return Err(INVALID);
     }
     Ok(clip)
+}
+
+/// Where a decoded audio buffer goes: at its presentation time, so a lost packet
+/// becomes silence instead of pulling the rest of the sound ahead of the picture.
+/// Gaps under 20 ms are timestamp jitter and are ignored.
+fn audio_start(len: usize, pts: i64, unit: f64, rate: u32, channels: usize) -> usize {
+    let at = (pts.max(0) as f64 * unit * rate as f64) as usize * channels;
+    if at > len + rate as usize * channels / 50 {
+        at
+    } else {
+        len
+    }
 }
 
 fn valid_dimensions(w: usize, h: usize) -> bool {
@@ -313,7 +331,10 @@ mod tests {
         )
         .unwrap();
         assert!((clip.duration - 1.2).abs() < 0.01);
-        assert!(clip.audio.as_ref().unwrap().samples.iter().any(|&s| s != 0));
+        let audio = clip.audio.as_ref().unwrap();
+        assert!(audio.samples.iter().any(|&s| s != 0));
+        let seconds = audio.samples.len() as f64 / (audio.rate as f64 * audio.channels as f64);
+        assert!((seconds - clip.duration).abs() < 0.15, "{seconds}");
         let (tx, rx) = mpsc::channel();
         for t in [0., 0.4, 1.19, 0., 0.4] {
             tx.send(t).unwrap();
@@ -331,6 +352,16 @@ mod tests {
         assert_eq!(frames[0].pixels(), frames[3].pixels());
         assert_eq!(frames[1].pixels(), frames[4].pixels());
     }
+    #[test]
+    fn lost_audio_packets_become_silence_not_drift() {
+        // 48 kHz stereo, time base 1/48000: a packet at 0.5 s after 0.25 s of sound.
+        let unit = 1. / 48000.;
+        assert_eq!(audio_start(24_000, 24_000, unit, 48000, 2), 48_000);
+        // Small jitter and the encoder's negative priming timestamp don't move it.
+        assert_eq!(audio_start(48_000, 24_100, unit, 48000, 2), 48_000);
+        assert_eq!(audio_start(0, -1024, unit, 48000, 2), 0);
+    }
+
     #[test]
     fn unsupported_codec_and_malformed_nals_are_rejected() {
         let bytes = include_bytes!("../../tests/fixtures/blank.mp4").to_vec();

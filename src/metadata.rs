@@ -19,14 +19,18 @@ fn string(value: Option<&Value>) -> Option<String> {
     value?
         .as_str()
         .map(str::trim)
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 16384
-                && !["password=", "devid=", "ssid=", "://"]
-                    .iter()
-                    .any(|key| s.to_ascii_lowercase().contains(key))
-        })
+        .filter(|s| !s.is_empty() && s.len() <= 16384 && !credential(s))
         .map(str::to_owned)
+}
+
+/// Whether text looks like it carries account details, such as a media URL
+/// with its query string. Such values are never stored.
+fn credential(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    text.contains("password=")
+        || ["devid=", "ssid="]
+            .iter()
+            .any(|key| text.contains(&format!("?{key}")) || text.contains(&format!("&{key}")))
 }
 
 fn localized(
@@ -166,6 +170,8 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
 ];
 
 fn catalogue_field(value: &Value, language: &str) -> Option<String> {
+    // Catalogue values come from many API objects; a link in one is a media or
+    // provider URL, not catalogue data. Descriptions keep their links.
     let scalar = |v: &Value| match v {
         Value::Number(_) | Value::Bool(_) => Some(v.to_string()),
         _ => string(Some(v)),
@@ -188,6 +194,9 @@ fn catalogue_field(value: &Value, language: &str) -> Option<String> {
         } else {
             text
         };
+        if text.contains("://") {
+            continue;
+        }
         bytes += text.len() + 2;
         if bytes > 8192 {
             break;
@@ -293,6 +302,26 @@ mod tests {
         );
         assert_eq!(rating(&serde_json::json!({"note":{"text":"25"}})), None);
     }
+    #[test]
+    fn descriptions_keep_links_but_credentials_and_catalogue_links_are_dropped() {
+        let game = serde_json::json!({
+            "synopsis": [{"langue":"en","text":"Manual at https://example.invalid/manual"}],
+            "developpeur": {"text":"Classid=7 Studio"},
+            "editeur": {"text":"https://media.invalid/x.png?devid=a&ssid=b&sspassword=c"},
+            "support": {"text":"https://media.invalid/cart.png"},
+            "resolution": "160x144"
+        });
+        let result = normalize(&game, "en", &["eu"]);
+        assert_eq!(
+            result.description.as_deref(),
+            Some("Manual at https://example.invalid/manual")
+        );
+        assert_eq!(result.developer.as_deref(), Some("Classid=7 Studio"));
+        assert_eq!(result.publisher, None);
+        assert!(!result.catalogue.contains_key("retroloom_support"));
+        assert_eq!(result.catalogue["retroloom_resolution"], "160x144");
+    }
+
     #[test]
     fn reads_alternate_rom_fields_and_ids_without_guessing_a_rom() {
         let game = serde_json::json!({

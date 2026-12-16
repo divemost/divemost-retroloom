@@ -305,6 +305,18 @@ pub fn store(
     video: bool,
     stop: &AtomicBool,
 ) -> Result<String, DownloadError> {
+    place(system, name, data, video, stop).map(|(path, _)| path)
+}
+
+/// Like [`store`], also reporting whether the file was created (`true`) rather than
+/// an identical existing file reused, so a caller can remove only what it added.
+pub fn place(
+    system: &Path,
+    name: &str,
+    data: &[u8],
+    video: bool,
+    stop: &AtomicBool,
+) -> Result<(String, bool), DownloadError> {
     use std::{fs, io::Read};
     let ext = match validate(data, video)? {
         MediaFormat::Png => "png",
@@ -334,7 +346,7 @@ pub fn store(
         match path.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 match persist(&path, data, stop) {
-                    Ok(()) => return Ok(relative),
+                    Ok(()) => return Ok((relative, true)),
                     // Created by someone else meanwhile: compare it on the next pass.
                     Err(DownloadError::Exists) => continue,
                     Err(e) => return Err(e),
@@ -350,7 +362,7 @@ pub fn store(
                     .read_to_end(&mut existing)
                     .map_err(|_| DownloadError::Storage)?;
                 if existing == data {
-                    return Ok(relative);
+                    return Ok((relative, false));
                 }
             }
             Err(_) => return Err(DownloadError::Storage),

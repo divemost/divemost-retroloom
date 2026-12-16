@@ -758,3 +758,104 @@ async fn metadata_refresh_updates_marked_games_without_changing_media_or_prefere
     assert!(!dir.join("images").exists());
     assert!(options.media_only && options.policy == Policy::Skip);
 }
+
+/// Serves a cover, a screenshot and a video, and counts lookups.
+struct Restorer(std::sync::atomic::AtomicUsize);
+impl Provider for Restorer {
+    async fn game(&self, _: &str, _: &str, _: Option<&Fingerprint>) -> Result<Value, ApiError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(
+            json!({"noms":[{"region":"eu","text":"From provider"}],"medias":[
+            {"type":"box-2D","region":"eu","url":"cover"},
+            {"type":"ss","region":"eu","url":"screen"},
+            {"type":"video","region":"eu","url":"clip"}]}),
+        )
+    }
+    async fn media(&self, url: &str, video: bool) -> Result<Vec<u8>, ApiError> {
+        assert_eq!(video, url == "clip");
+        Ok(if video {
+            include_bytes!("fixtures/preview.mp4").to_vec()
+        } else {
+            include_bytes!("../packaging/retroloom.png").to_vec()
+        })
+    }
+}
+
+#[tokio::test]
+async fn fill_restores_deleted_media_of_scraped_games() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir_all(dir.join("images")).unwrap();
+    fs::write(dir.join("a.gba"), b"abc").unwrap();
+    fs::write(dir.join("b.gba"), b"abd").unwrap();
+    let png = include_bytes!("../packaging/retroloom.png");
+    fs::write(dir.join("images/a-thumb.png"), png).unwrap();
+    fs::write(dir.join("images/b-thumb.png"), png).unwrap();
+    fs::write(dir.join("images/b-image.png"), png).unwrap();
+    let marker = r#"<scrap name="ScreenScraper" date="20240101T000000"/>"#;
+    // a: scraped, but its screenshot and video were deleted. b: scraped and complete.
+    let xml = format!(
+        "<gameList>\
+         <game><path>./a.gba</path><name>Kept</name><desc>Story</desc>{marker}\
+         <thumbnail>./images/a-thumb.png</thumbnail><image>./images/a-image.png</image>\
+         <video>./videos/a-video.mp4</video></game>\
+         <game><path>./b.gba</path><name>B</name><desc>Story</desc>{marker}\
+         <thumbnail>./images/b-thumb.png</thumbnail><image>./images/b-image.png</image></game>\
+         </gameList>"
+    );
+    fs::write(dir.join("gamelist.xml"), &xml).unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    // Video isn't selected, but a listed video whose file is gone is restored too.
+    let options = Options {
+        preview: false,
+        kinds: vec![MediaKind::Box2d, MediaKind::Screenshot],
+        ..Default::default()
+    };
+    let provider = Restorer(Default::default());
+    let mut events = Vec::new();
+    let summary = run(
+        d.path(),
+        &roms,
+        &provider,
+        &options,
+        &Control::default(),
+        |e| match e {
+            Event::Skipped(p, attention) => events.push((p, attention)),
+            Event::MediaIssue(p) => panic!("unexpected media issue for {p:?}"),
+            _ => {}
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(provider.0.load(Ordering::Relaxed), 1, "only a is looked up");
+    assert_eq!((summary.prepared, summary.skipped), (1, 1));
+    assert_eq!(events, [(dir.join("b.gba"), false)]);
+    let saved = gamelist::read(&dir).unwrap().unwrap();
+    let a = &gamelist::index(&saved).unwrap()["./a.gba"];
+    assert_eq!(a["name"], "Kept");
+    assert_eq!(a["thumbnail"], "./images/a-thumb.png");
+    assert!(dir.join(&a["image"]).is_file());
+    assert!(dir.join(&a["video"]).is_file());
+    assert_eq!(fs::read(dir.join("images/a-thumb.png")).unwrap(), png);
+}
+
+#[test]
+fn failed_cover_import_removes_only_the_file_it_added() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("test.gba"), b"abc").unwrap();
+    // An attribute makes the cover reference one Retroloom won't edit.
+    let xml = r#"<gameList><game><path>./test.gba</path><thumbnail lang="x">./old.png</thumbnail></game></gameList>"#;
+    fs::write(dir.join("gamelist.xml"), xml).unwrap();
+    let game = &roms::scan(tmp.path()).unwrap()[0];
+    let png = include_bytes!("../packaging/retroloom.png");
+    let ctl = Control::default();
+    assert!(import_cover(tmp.path(), game, png, &ctl).is_err());
+    assert_eq!(fs::read_dir(dir.join("images")).unwrap().count(), 0);
+    // An identical file that was already there is reused, so it stays.
+    fs::write(dir.join("images/test-thumb.png"), png).unwrap();
+    assert!(import_cover(tmp.path(), game, png, &ctl).is_err());
+    assert!(dir.join("images/test-thumb.png").is_file());
+    assert_eq!(fs::read_to_string(dir.join("gamelist.xml")).unwrap(), xml);
+}
