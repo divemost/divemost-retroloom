@@ -12,7 +12,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Compile the release executable
         shell: bash
-        run: bash .github/cargo-check.sh build --release --locked
+        # Retroloom's ScreenScraper developer ID, built in by build.rs. Never commit it.
+        env:
+          RETROLOOM_DEVID: ${{ secrets.RETROLOOM_DEVID }}
+          RETROLOOM_DEVPASSWORD: ${{ secrets.RETROLOOM_DEVPASSWORD }}
+        run: |
+          if [ -z "$RETROLOOM_DEVID" ] || [ -z "$RETROLOOM_DEVPASSWORD" ]; then
+            echo "::warning::No built-in ScreenScraper developer ID: set the RETROLOOM_DEVID and RETROLOOM_DEVPASSWORD repository secrets. Users of this build must enter their own."
+          fi
+          bash .github/cargo-check.sh build --release --locked
       - name: Build and verify per-user installer
         shell: pwsh
         run: |

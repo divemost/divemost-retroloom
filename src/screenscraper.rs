@@ -5,6 +5,37 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, sleep, sleep_until};
+mod built_in {
+    include!(concat!(env!("OUT_DIR"), "/developer.rs"));
+}
+
+/// Retroloom's own developer ID and password, when this build has them
+/// (see `build.rs`). Users then only enter their ScreenScraper account.
+pub fn built_in_developer() -> Option<(String, String)> {
+    let (key, id, password) = built_in::BUILT_IN?;
+    let unmask = |data: &[u8]| {
+        let bytes = data.iter().enumerate().map(|(i, b)| b ^ key[i % key.len()]);
+        String::from_utf8(bytes.collect()).ok()
+    };
+    Some((unmask(id)?, unmask(password)?))
+}
+
+/// A developer ID typed in Settings wins; otherwise the built-in one is used.
+/// Half a typed pair is an error rather than a silent fallback.
+fn developer(
+    own_id: &str,
+    own_password: &str,
+    built_in: Option<(String, String)>,
+) -> Result<(String, String), ApiError> {
+    match (own_id.trim(), own_password.trim()) {
+        ("", "") => built_in.ok_or(ApiError::MissingCredentials),
+        (id, password) if !id.is_empty() && !password.is_empty() => {
+            Ok((id.to_owned(), password.to_owned()))
+        }
+        _ => Err(ApiError::MissingCredentials),
+    }
+}
+
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Credentials {
     pub developer_id: String,
@@ -33,15 +64,19 @@ impl Credentials {
             .delete_credential()
             .map_err(|_| ApiError::Vault)
     }
-    fn validate(&self) -> Result<(), ApiError> {
-        if [
+    /// The developer ID and password requests use.
+    fn developer(&self) -> Result<(String, String), ApiError> {
+        developer(
             &self.developer_id,
             &self.developer_password,
-            &self.username,
-            &self.password,
-        ]
-        .iter()
-        .any(|s| s.trim().is_empty())
+            built_in_developer(),
+        )
+    }
+    fn validate(&self) -> Result<(), ApiError> {
+        self.developer()?;
+        if [&self.username, &self.password]
+            .iter()
+            .any(|s| s.trim().is_empty())
         {
             Err(ApiError::MissingCredentials)
         } else {
@@ -66,7 +101,13 @@ pub enum ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::MissingCredentials => "Enter both developer and account credentials in Settings.",
+            Self::MissingCredentials => {
+                if built_in_developer().is_some() {
+                    "Enter your ScreenScraper username and password in Settings."
+                } else {
+                    "Enter both developer and account credentials in Settings."
+                }
+            }
             Self::Vault => "Cannot access saved account. Check your system keyring.",
             Self::Transport => "Connection failed or timed out.",
             Self::Authentication => "ScreenScraper rejected the credentials.",
@@ -179,12 +220,13 @@ impl Client {
         fields: &[(&str, &str)],
     ) -> Result<Value, ApiError> {
         c.validate()?;
+        let (developer_id, developer_password) = c.developer()?;
         let request = self
             .http
             .get(format!("https://api.screenscraper.fr/api2/{endpoint}.php"))
             .query(&[
-                ("devid", &*c.developer_id),
-                ("devpassword", &*c.developer_password),
+                ("devid", &*developer_id),
+                ("devpassword", &*developer_password),
                 ("ssid", &*c.username),
                 ("sspassword", &*c.password),
                 ("softname", "Retroloom"),
@@ -364,6 +406,45 @@ mod tests {
         assert_eq!(classify_status(200), Ok(()));
     }
 }
+#[cfg(test)]
+mod developer_tests {
+    use super::*;
+    fn pair(id: &str, password: &str) -> Option<(String, String)> {
+        Some((id.into(), password.into()))
+    }
+    #[test]
+    fn the_built_in_developer_id_comes_back_unmasked() {
+        let value = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+        let expected =
+            value(option_env!("RETROLOOM_DEVID")).zip(value(option_env!("RETROLOOM_DEVPASSWORD")));
+        assert_eq!(built_in_developer(), expected);
+    }
+    #[test]
+    fn a_typed_developer_id_wins_and_the_built_in_one_fills_in() {
+        assert_eq!(
+            developer("", "", pair("app", "secret")),
+            Ok(("app".into(), "secret".into()))
+        );
+        assert_eq!(
+            developer(" own ", "pw", pair("app", "secret")),
+            Ok(("own".into(), "pw".into()))
+        );
+        assert_eq!(
+            developer("own", "pw", None),
+            Ok(("own".into(), "pw".into()))
+        );
+        assert_eq!(developer("", "", None), Err(ApiError::MissingCredentials));
+        assert_eq!(
+            developer("own", "", pair("app", "secret")),
+            Err(ApiError::MissingCredentials)
+        );
+        assert_eq!(
+            developer("", "pw", pair("app", "secret")),
+            Err(ApiError::MissingCredentials)
+        );
+    }
+}
+
 #[cfg(test)]
 mod quota_tests {
     use super::*;

@@ -28,6 +28,24 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Built-in ScreenScraper developer ID
+
+Branch `feat/foundation`. The owner said: "I have Retroloom developer credentials and ScreenScraper's permission to ship them. Build it in." That replaces the old rule in `docs/security.md` that each user brings their own developer values. They want a beta after this.
+
+- `build.rs` reads `RETROLOOM_DEVID` and `RETROLOOM_DEVPASSWORD` and writes `OUT_DIR/developer.rs`, with the values XOR-masked by a key made per build. Without the variables it writes `None`. It reruns when they change and prints a cargo warning "Building in the ScreenScraper developer ID" so CI logs show it happened. It never prints the values.
+- `src/screenscraper.rs`: `built_in_developer()` unmasks them. `developer()` decides which pair is used: a pair typed in Settings wins; with neither field typed, the built-in pair is used; half a pair is `MissingCredentials`. `validate` and `request` use it. The missing-credentials message asks only for username and password when a built-in ID exists.
+- Settings → Account (`src/main.rs`): with a built-in ID, only Username and Password show, plus a **Use my own developer ID** checkbox (`Desktop.own_developer`) that reveals the developer fields. Saving without it clears the developer fields, so the keyring holds only the user's account. Builds without the ID look as before. Existing keyrings with a typed developer ID keep using it.
+- `.github/workflows/windows.yml` passes the two repository secrets to the release build and shows a warning annotation if they're missing. Linux CI and local builds don't get them.
+- `docs/security.md`: records the permission (confirmed by the owner on 2026-12-16), how the values are built in, that they're recoverable, and the rotation route. Its preferences paragraph now mentions the recent-library paths added in "Recent libraries…" (it wrongly said library selections are excluded). README: setup step 3 and the build section.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 81 tests. The new ones are `screenscraper::developer_tests::a_typed_developer_id_wins_and_the_built_in_one_fills_in` and `the_built_in_developer_id_comes_back_unmasked`. The second test was also run with fake values in the two variables, and passed. A debug build made with those fake values doesn't contain them as plain text (`grep -a` found 0 matches).
+- **Owner action needed:** add the repository secrets `RETROLOOM_DEVID` and `RETROLOOM_DEVPASSWORD` (`gh secret set RETROLOOM_DEVID`, which asks for the value). Until then the Windows run shows the warning, and its build asks users for a developer ID.
+- Not checked in the running app (no display here).
+
+---
+
 ## 2026-12-16 · Claude · Scrape adds newly selected media to scraped games
 
 Branch `feat/foundation`. The owner scraped without Video, then ticked Video and found no way to download it ("i didnt turn on video and now that i did i dont know how to download it"). The old route was Media only plus Fill gaps. They asked: "pressing scrape should download the missing media, it should be simple. just one button to update/ scrape".

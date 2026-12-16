@@ -19,7 +19,7 @@ use retroloom::{
     gamelist, media,
     metadata::MediaKind,
     roms::{self, Rom},
-    screenscraper::{Client, Credentials},
+    screenscraper::{Client, Credentials, built_in_developer},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -116,6 +116,8 @@ struct Desktop {
     logo: Option<TextureHandle>,
     prefs: Preferences,
     account: Credentials,
+    /// Show the developer fields although this build has a built-in developer ID.
+    own_developer: bool,
     settings: bool,
     settings_tab: usize,
     activity: log_panel::LogPanel,
@@ -647,21 +649,33 @@ impl Desktop {
     }
     fn account_settings(&mut self, ui: &mut Ui) {
         ui.heading("ScreenScraper");
-        ui.label("Use official developer credentials and a personal account.");
+        let built_in = built_in_developer().is_some();
+        let developer_fields = !built_in || self.own_developer;
+        ui.label(if built_in {
+            "Sign in with your ScreenScraper account."
+        } else {
+            "Use official developer credentials and a personal account."
+        });
         Grid::new("account")
             .max_col_width(315.)
             .spacing([18., 8.])
             .show(ui, |ui| {
-                for (name, value, password) in [
-                    ("Developer ID", &mut self.account.developer_id, false),
-                    (
-                        "Developer password",
-                        &mut self.account.developer_password,
-                        true,
-                    ),
+                let mut fields = vec![
                     ("Username", &mut self.account.username, false),
                     ("Password", &mut self.account.password, true),
-                ] {
+                ];
+                if developer_fields {
+                    fields.insert(0, ("Developer ID", &mut self.account.developer_id, false));
+                    fields.insert(
+                        1,
+                        (
+                            "Developer password",
+                            &mut self.account.developer_password,
+                            true,
+                        ),
+                    );
+                }
+                for (name, value, password) in fields {
                     ui.label(name);
                     ui.add(
                         TextEdit::singleline(value)
@@ -672,6 +686,10 @@ impl Desktop {
                     ui.end_row();
                 }
             });
+        if built_in {
+            ui.checkbox(&mut self.own_developer, "Use my own developer ID")
+                .on_hover_text("Retroloom's developer ID is built in. Use your own only if ScreenScraper issued you one.");
+        }
         ui.add_enabled_ui(
             self.job.is_none()
                 && self.confirm.is_none()
@@ -682,7 +700,11 @@ impl Desktop {
                     if ui.add(primary("Save to keyring")).clicked() {
                         // Clear the fields only after a successful save, so a locked
                         // keyring or an empty field doesn't lose what was typed.
-                        let c = self.account.clone();
+                        let mut c = self.account.clone();
+                        if !developer_fields {
+                            c.developer_id.clear();
+                            c.developer_password.clear();
+                        }
                         self.start("Saving…", move |tx, _| {
                             c.save().map_err(|e| e.to_string())?;
                             let _ = tx.send(Message::AccountSaved);
