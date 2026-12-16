@@ -20,7 +20,33 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 4. **Systems not mapped yet.** naomi/naomi2 (lst, bin, dat), cps1/cps2/cps3 (not confirmed to exist in KNULLI's `es_systems.yml`), Atari 8-bit disk formats under atari5200, MSX disk images, and the rest of KNULLI's systems.
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Media downloads wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
-7. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
+8. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · KNULLI-style media filenames
+
+Branch `feat/foundation`. Committed as "Name media files like KNULLI's scraper". The owner found names like `retroloom-6be5…f2d6.png` unreadable and asked to change them.
+
+### Source
+
+KNULLI's `es-app/src/scrapers/Scraper.cpp` (`getSaveAsPath`) saves to `<system>/images/<ROM stem>-<suffix><ext>`, flat (subfolders aren't mirrored). Videos go to `videos/`. Suffixes: image, thumb, box, marquee, fanart, video (also boxback, wheel, titleshot, map, cartridge, bezel, manual). By default, existing files are kept, not overwritten. `FileData::findLocalArt` can also find media by this naming when the LocalArt setting is on.
+
+### Changes
+
+- **`media::store(system, name, data, video, stop)`** now takes the name base (`<ROM stem>-<suffix>`) and saves `images/<base>.<ext>` or `videos/<base>.<ext>`.
+  - The extension comes from the validated format.
+  - The same bytes reuse the file. Different bytes go to `<base>-2` … `<base>-99`; an existing file is never overwritten.
+  - Links, reparse points and folders at a candidate name are skipped, never followed.
+  - `file_base` replaces control characters and `<>:"/\|?*` with `_` (gamelist `relative()` rejects `:` and `\`), keeps names to 200 bytes, trims trailing dots and spaces, and uses `game` if the name ends up empty.
+- **`MediaKind::suffix`** (`src/engine.rs`): Screenshot → image, Box2d → thumb, Box3d → box, Wheel → marquee, Fanart → fanart, Video → video. The stem is the gamelist path's file stem (for an archive, the archive name; for an M3U, the playlist name).
+- **Trade-off:** identical artwork shared by several games is now stored once per game. Before, content hashing kept a single copy.
+- **Tests and docs.** Updated `tests/engine.rs` (names, the `-2` alternative, one file per game) and `tests/library.rs`, and the README export section.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 54 tests (new: `media::tests::file_bases_are_portable`).
 
 ---
 

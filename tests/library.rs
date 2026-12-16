@@ -97,6 +97,7 @@ fn skip_symlinks_in_libraries_and_media() {
     assert!(
         retroloom::media::store(
             &dir,
+            "a-image",
             include_bytes!("../packaging/retroloom.png"),
             false,
             &AtomicBool::new(false)

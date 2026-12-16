@@ -261,21 +261,58 @@ pub async fn download(
     persist(destination, &bytes, &AtomicBool::new(false))
 }
 
+/// A filename base safe on FAT, exFAT, NTFS and in gamelist paths. ROM names
+/// that are valid on Linux can contain characters other filesystems reject.
+fn file_base(name: &str) -> String {
+    let mut base: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    // Leave room for "-NN.ext" within the 255-byte name limit.
+    if base.len() > 200 {
+        let mut end = 200;
+        while !base.is_char_boundary(end) {
+            end -= 1;
+        }
+        base.truncate(end);
+    }
+    let base = base.trim_end_matches(['.', ' ']);
+    if base.is_empty() {
+        "game".into()
+    } else {
+        base.to_owned()
+    }
+}
+
+/// Most numbered alternatives tried when a name holds different media.
+const MAX_ALTERNATIVES: u32 = 99;
+
+/// Save validated media as `images/<name>.<ext>` or `videos/<name>.<ext>`, the
+/// naming KNULLI's scraper uses (`name` is `<ROM stem>-<type>`, e.g.
+/// `Game-thumb`). The extension follows the validated format. A file already
+/// holding the same bytes is reused. A file with different bytes is never
+/// replaced; the media goes to `<name>-2`, `<name>-3` and so on instead.
 pub fn store(
     system: &Path,
+    name: &str,
     data: &[u8],
     video: bool,
     stop: &AtomicBool,
 ) -> Result<String, DownloadError> {
-    use sha1::{Digest, Sha1};
-    use std::fs;
+    use std::{fs, io::Read};
     let ext = match validate(data, video)? {
         MediaFormat::Png => "png",
         MediaFormat::Jpeg => "jpg",
         MediaFormat::Mp4 => "mp4",
     };
     let folder = if video { "videos" } else { "images" };
-    let relative = format!("{folder}/retroloom-{:x}.{ext}", Sha1::digest(data));
+    let base = file_base(name);
     let dir = system.join(folder);
     if !crate::roms::safe(system) {
         return Err(DownloadError::Storage);
@@ -286,25 +323,40 @@ pub fn store(
     if !crate::roms::safe(&dir) {
         return Err(DownloadError::Storage);
     }
-    let path = system.join(&relative);
-    if path.exists() {
-        use std::io::Read;
-        if !crate::roms::safe(&path) || !path.is_file() {
-            return Err(DownloadError::Storage);
+    for n in 1..=MAX_ALTERNATIVES {
+        let file = if n == 1 {
+            format!("{base}.{ext}")
+        } else {
+            format!("{base}-{n}.{ext}")
+        };
+        let relative = format!("{folder}/{file}");
+        let path = dir.join(&file);
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match persist(&path, data, stop) {
+                    Ok(()) => return Ok(relative),
+                    // Created by someone else meanwhile: compare it on the next pass.
+                    Err(DownloadError::Exists) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            // Links, reparse points and folders are never followed or replaced.
+            Ok(_) if !crate::roms::safe(&path) || !path.is_file() => continue,
+            Ok(_) => {
+                let mut existing = Vec::new();
+                fs::File::open(&path)
+                    .map_err(|_| DownloadError::Storage)?
+                    .take(data.len() as u64 + 1)
+                    .read_to_end(&mut existing)
+                    .map_err(|_| DownloadError::Storage)?;
+                if existing == data {
+                    return Ok(relative);
+                }
+            }
+            Err(_) => return Err(DownloadError::Storage),
         }
-        let mut existing = Vec::new();
-        fs::File::open(&path)
-            .map_err(|_| DownloadError::Storage)?
-            .take(data.len() as u64 + 1)
-            .read_to_end(&mut existing)
-            .map_err(|_| DownloadError::Storage)?;
-        if existing != data {
-            return Err(DownloadError::Exists);
-        }
-    } else {
-        persist(&path, data, stop)?
     }
-    Ok(relative)
+    Err(DownloadError::Exists)
 }
 
 #[cfg(test)]
@@ -329,6 +381,19 @@ mod tests {
         assert!(approved_url("https://www.screenscraper.fr:8443/").is_err());
         assert!(approved_url("https://user@www.screenscraper.fr/").is_err());
         assert!(approved_url("https://127.0.0.1/").is_err());
+    }
+    #[test]
+    fn file_bases_are_portable() {
+        assert_eq!(
+            file_base("Zelda: A Link? <EU>-thumb"),
+            "Zelda_ A Link_ _EU_-thumb"
+        );
+        assert_eq!(file_base("a/b\\c"), "a_b_c");
+        assert_eq!(file_base("Trailing. "), "Trailing");
+        assert_eq!(file_base(""), "game");
+        let long = "é".repeat(150);
+        let base = file_base(&long);
+        assert!(base.len() <= 200 && base.chars().all(|c| c == 'é'));
     }
     #[test]
     fn rejects_html_as_image() {

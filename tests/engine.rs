@@ -88,8 +88,14 @@ async fn preview_apply_skip_and_stop() {
     assert!(duplicate);
     assert_eq!(result.systems_written, 1);
     let saved = gamelist::read(&dir).unwrap().unwrap();
-    assert!(saved.contains("<image>./images/retroloom-"));
-    assert_eq!(fs::read_dir(dir.join("images")).unwrap().count(), 1);
+    assert!(saved.contains("<image>./images/a-image.png</image>"));
+    // One file per game, named after the ROM like KNULLI's scraper does.
+    let mut names: Vec<_> = fs::read_dir(dir.join("images"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a-image.png", "b-image.png", "unknown-image.png"]);
     options.policy = Policy::Skip;
     assert_eq!(
         run(root, &roms, &Mock, &options, &ctl, |_| {})
@@ -185,18 +191,33 @@ async fn provider_choices_never_default_to_first() {
 
 #[test]
 fn video_box_validation_dedup_and_no_overwrite() {
-    use retroloom::media::{DownloadError, store};
+    use retroloom::media::store;
     let dir = tempfile::tempdir().unwrap();
     let bytes = include_bytes!("fixtures/blank.mp4");
     let ctl = Control::default();
-    let key = store(dir.path(), bytes, true, &ctl.stop).unwrap();
-    assert_eq!(store(dir.path(), bytes, true, &ctl.stop).unwrap(), key);
-    assert!(store(dir.path(), &bytes[..bytes.len() - 1], true, &ctl.stop).is_err());
-    let file = dir.path().join(key);
+    let key = store(dir.path(), "Game-video", bytes, true, &ctl.stop).unwrap();
+    assert_eq!(key, "videos/Game-video.mp4");
+    // The same bytes reuse the file.
+    assert_eq!(
+        store(dir.path(), "Game-video", bytes, true, &ctl.stop).unwrap(),
+        key
+    );
+    assert!(
+        store(
+            dir.path(),
+            "Game-video",
+            &bytes[..bytes.len() - 1],
+            true,
+            &ctl.stop
+        )
+        .is_err()
+    );
+    // A file with other content under that name is never replaced.
+    let file = dir.path().join(&key);
     fs::write(&file, b"local edit").unwrap();
     assert_eq!(
-        store(dir.path(), bytes, true, &ctl.stop),
-        Err(DownloadError::Exists)
+        store(dir.path(), "Game-video", bytes, true, &ctl.stop).unwrap(),
+        "videos/Game-video-2.mp4"
     );
     assert_eq!(fs::read(file).unwrap(), b"local edit");
 }
@@ -223,7 +244,9 @@ async fn repair_broken_reference_without_changing_title() {
     assert_eq!(summary.systems_written, 1);
     let xml = gamelist::read(&dir).unwrap().unwrap();
     assert!(
-        xml.contains("<name>Mine</name>") && xml.contains("retroloom-") && !xml.contains("<desc>")
+        xml.contains("<name>Mine</name>")
+            && xml.contains("<image>./images/a-image.png</image>")
+            && !xml.contains("<desc>")
     );
     assert_eq!(
         run(d.path(), &roms, &Mock, &options, &ctl, |_| {})

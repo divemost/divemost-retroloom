@@ -201,6 +201,17 @@ impl MediaKind {
             Self::Video => "video",
         }
     }
+    /// Filename suffix KNULLI's scraper uses for this media type.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Screenshot => "image",
+            Self::Box2d => "thumb",
+            Self::Box3d => "box",
+            Self::Wheel => "marquee",
+            Self::Fanart => "fanart",
+            Self::Video => "video",
+        }
+    }
     fn slot(self, e: &mut GameEntry) -> &mut Option<String> {
         match self {
             Self::Screenshot => &mut e.image,
@@ -504,7 +515,13 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                     continue;
                 }
             };
-            match media::store(dir, &bytes, video, &ctl.stop) {
+            // `images/<ROM stem>-<type>.<ext>`, as KNULLI's scraper names media.
+            let stem = Path::new(&entry.rom)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("game");
+            let name = format!("{stem}-{}", kind.suffix());
+            match media::store(dir, &name, &bytes, video, &ctl.stop) {
                 Ok(path) => *kind.slot(&mut entry) = Some(path),
                 Err(media::DownloadError::Cancelled) => {
                     return Err(Problem::Error("Cancelled".into()));
