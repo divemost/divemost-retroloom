@@ -11,7 +11,7 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ## Open items
 
-1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check: the media URL hosts and whether the `#screenscraperserveur#` placeholder appears in JSON output; the region of `noms`; the `ssuser` limit fields; the JSON shape of `genres` (`principale`, `noms[].langue`), `dates` and `note`; and whether arcade set names (`sf2.zip`, system 75 or 142) match by name alone. Don't commit the raw response; its URLs contain credentials.
+1. **Live verification (partly done).** The media hosts, media validation and hash lookups for GBA and NES are confirmed (see "First live scrape"). Still to check: genre/date/rating values, the title region fallback, arcade set names (system 75 or 142), disc track hashes and CHD name lookups, ZIP/7z members, and whether `maxrequestspermin` and `maxrequestskoperday` appear in `ssuser`.
 2. **Check the marker on a device.** Confirm that KNULLI accepts and keeps `<scrap name="ScreenScraper" date="YYYYMMDDTHHMMSS" />`. The date is written in UTC; KNULLI reads it as local time.
 3. **Disc follow-ups.**
    - Check live whether ScreenScraper matches Redump data-track hashes for PSX, Sega CD and PC Engine CD.
@@ -19,13 +19,24 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
    - A PBP's `DISC_ID` (PARAM.SFO) could be sent as `serialnum`, and the CHD header SHA1 might match.
 4. **Systems not mapped yet.** naomi/naomi2 (lst, bin, dat), cps1/cps2/cps3 (not confirmed to exist in KNULLI's `es_systems.yml`), Atari 8-bit disk formats under atari5200, MSX disk images, and the rest of KNULLI's systems.
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
-6. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+6. **Speed.** Media downloads wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
+7. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
 
 ---
 
 ## 2026-12-16 · Owner (via Claude) · First live scrape
 
-The owner tested the build from `38e2041` and reports that scraping with their own ScreenScraper account succeeded. Which systems, formats and features were covered is not recorded yet, so the **Open items** stay open until those details are confirmed.
+The owner ran the Windows build from `38e2041` with their own account on 10 games (5 GBA, system 12; 5 NES, system 3), with Fill gaps and filename fallback off. They shared the API log, which contains no credentials, URLs, filenames or hashes.
+
+**Confirmed by the log:**
+- The account check and all 10 `jeuInfos` hash lookups returned HTTP 200 with JSON. Every game was accepted after the hash lookup, with no filename fallback.
+- All five selected media types downloaded and passed validation for every game: screenshot, 2D box and wheel as PNG, fanart as JPEG, video as MP4 (1.7–3.5 MB). So the real media URLs pass the `*.screenscraper.fr` allowlist, which the old API-host-only rule would have rejected.
+- No retries, 404s or errors. The batch finished.
+- `jeuInfos` takes 0.6–5.3 s to headers. Each game took about 9 s, mostly 1 s waits between media downloads.
+- The reported `requeststoday` rose in steps of 10 (10 → 60 over about 60 requests). It looks batched or lagging on ScreenScraper's side. The local count (which includes media) stays more conservative than the server's.
+- No `Rate limit` line was logged, so `maxrequestspermin` was missing or allowed 60 or more per minute.
+
+**Not confirmed yet:** genre, release date and rating values in `gamelist.xml`; the scrape marker on the device; Fill skipping on a second run; arcade, disc, ZIP or 7z games; the title region fallback; behaviour on the handheld.
 
 ---
 
