@@ -36,7 +36,9 @@ The owner ran the Windows build from `38e2041` with their own account on 10 game
 - The reported `requeststoday` rose in steps of 10 (10 → 60 over about 60 requests). It looks batched or lagging on ScreenScraper's side. The local count (which includes media) stays more conservative than the server's.
 - No `Rate limit` line was logged, so `maxrequestspermin` was missing or allowed 60 or more per minute.
 
-**Not confirmed yet:** genre, release date and rating values in `gamelist.xml`; the scrape marker on the device; Fill skipping on a second run; arcade, disc, ZIP or 7z games; the title region fallback; behaviour on the handheld.
+**Second run (owner report):** Fill skipped all 10 games. This confirms that a rerun spends no lookup quota. It doesn't isolate the marker, because every game also passed the completeness check (name, desc, all selected media). To isolate it, enable a media type that wasn't selected (e.g. 3D box) and run Fill again: marked games must still be skipped.
+
+**Not confirmed yet:** genre, release date and rating values in `gamelist.xml`; the marker on its own (see above) and on the device; arcade, disc, ZIP or 7z games; the title region fallback; behaviour on the handheld.
 
 ---
 
