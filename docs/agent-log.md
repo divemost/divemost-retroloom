@@ -27,6 +27,20 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Metadata refresh from the main Scrape button
+
+Branch `feat/foundation`. The owner noticed **Refresh metadata** only appears once games are ticked and asked whether the main Scrape button should offer it too.
+
+- The **Write to library?** dialog (`src/main.rs`, `self.confirm`), which every scrape entry point opens (main Scrape, Scrape selected, Retry failed, Review game), now has two radio options bound to `Desktop.metadata_refresh`: **Scrape with your settings** (shows the policy and Media only as before) and **Refresh metadata only** (explains that every game is looked up again and media stays). The confirm button reads "Refresh and save" in that mode.
+- The existing **Refresh metadata** buttons (selection line, Review game) are unchanged; they open the dialog with the refresh option preselected.
+- README describes it. No engine change: `Options::metadata_refresh()` is still used in `scrape()`.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass (78 tests). The dialog hasn't been checked in the running app (no display here).
+
+---
+
 ## 2026-12-16 · Claude · Recent libraries, reopen the last library, top bar hover
 
 Branch `feat/foundation`. The owner tested the `3abaee9` installer (Windows alpha artifacts run `49825031434`, passed) and asked for three UI changes: a drop-down of recent locations on the library button, opening the last library automatically at startup, and hover highlights on the top-right buttons.

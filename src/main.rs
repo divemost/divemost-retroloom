@@ -971,22 +971,32 @@ impl eframe::App for Desktop {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(&ctx, |ui| {
                     ui.label(format!("{} files in {}", games.len(), self.root.display()));
-                    if self.metadata_refresh {
-                        ui.label("Replace supplied metadata only. Media files and references stay unchanged.");
-                    } else {
-                        if self.prefs.options.media_only {
-                            ui.label("Media only for listed games.");
-                        }
-                        ui.label(match self.prefs.options.policy {
-                            Policy::Fill => "Fill missing fields.",
-                            Policy::Skip => "Skip listed games.",
-                            Policy::Replace => "Replace scraped fields and media references.",
+                    ui.add_space(4.);
+                    // Every scrape entry point offers the metadata refresh here; the
+                    // "Refresh metadata" buttons only preselect it.
+                    let policy = match self.prefs.options.policy {
+                        Policy::Fill => "Fill missing fields.",
+                        Policy::Skip => "Skip listed games.",
+                        Policy::Replace => "Replace scraped fields and media references.",
+                    };
+                    ui.radio_value(&mut self.metadata_refresh, false, "Scrape with your settings");
+                    ui.indent("scrape_mode", |ui| {
+                        ui.weak(if self.prefs.options.media_only {
+                            format!("Media only for listed games. {policy}")
+                        } else {
+                            policy.to_owned()
                         });
-                    }
+                    });
+                    ui.radio_value(&mut self.metadata_refresh, true, "Refresh metadata only");
+                    ui.indent("refresh_mode", |ui| {
+                        ui.weak("Looks up every game again, even scraped ones, and replaces the supplied metadata. Media files and references stay unchanged.");
+                    });
+                    ui.add_space(4.);
                     ui.label("Existing gamelists will be backed up. ROMs stay untouched.");
                     ui.horizontal(|ui| {
                         cancel = ui.button("Cancel").clicked();
-                        go = ui.add(primary("Scrape and save")).clicked();
+                        let label = if self.metadata_refresh { "Refresh and save" } else { "Scrape and save" };
+                        go = ui.add(primary(label)).clicked();
                     });
                 });
             if go {
