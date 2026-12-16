@@ -1,0 +1,27 @@
+//! Lucide 0.468.0, subset of the static icon font. See packaging/fonts.
+pub const FOLDER_OPEN: &str = "\u{e246}";
+pub const REFRESH_CW: &str = "\u{e148}";
+pub const SETTINGS: &str = "\u{e157}";
+pub const MINUS: &str = "\u{e11f}";
+pub const SQUARE: &str = "\u{e16a}";
+pub const X: &str = "\u{e1b1}";
+pub const CHEVRON_DOWN: &str = "\u{e071}";
+pub const CHEVRON_UP: &str = "\u{e074}";
+pub const TRIANGLE_ALERT: &str = "\u{e192}";
+pub const IMAGE: &str = "\u{e0f9}";
+pub const LAYOUT_GRID: &str = "\u{e104}";
+pub const GAMEPAD_2: &str = "\u{e0e2}";
+pub const TABLET: &str = "\u{e181}";
+pub const SEARCH: &str = "\u{e154}";
+pub const LIST: &str = "\u{e10b}";
+pub const GRID_2X2: &str = "\u{e503}";
+pub const FILTER: &str = "\u{e0d5}";
+pub const EYE: &str = "\u{e0be}";
+pub const DOWNLOAD: &str = "\u{e0b6}";
+pub const CHECK: &str = "\u{e070}";
+pub const TERMINAL: &str = "\u{e184}";
+pub const PLAY: &str = "\u{e13f}";
+pub const ARROW_UP: &str = "\u{e04e}";
+pub const ARROW_DOWN: &str = "\u{e046}";
+pub const FILE_IMAGE: &str = "\u{e31c}";
+pub const PANEL_RIGHT: &str = "\u{e435}";

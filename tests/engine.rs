@@ -718,3 +718,43 @@ async fn repair_bypasses_scrape_marker_and_only_changes_cover() {
             && !doc.contains("Changed")
     );
 }
+
+#[tokio::test]
+async fn metadata_refresh_updates_marked_games_without_changing_media_or_preferences() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.gba"), b"abc").unwrap();
+    let before = r#"<gameList><game><path>./a.gba</path><name>Old</name>
+        <scrap name="ScreenScraper" date="20210101T000000"/>
+        <image>./custom.png</image><thumbnail>./cover.png</thumbnail>
+        <favorite>true</favorite></game></gameList>"#;
+    fs::write(dir.join("gamelist.xml"), before).unwrap();
+    let options = Options {
+        policy: Policy::Skip,
+        media_only: true,
+        ..Default::default()
+    };
+    let roms = roms::scan(d.path()).unwrap();
+    let result = run(
+        d.path(),
+        &roms,
+        &Mock,
+        &options.metadata_refresh(),
+        &Control::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.systems_written, 1);
+    let after = gamelist::read(&dir).unwrap().unwrap();
+    let fields = &gamelist::index(&after).unwrap()["./a.gba"];
+    assert_eq!(fields["desc"], "English fallback");
+    assert_eq!(fields["name"], "Orbital & Co");
+    assert_eq!(fields["retroloom_names"], "eu · Orbital & Co");
+    assert_eq!(fields["image"], "./custom.png");
+    assert_eq!(fields["thumbnail"], "./cover.png");
+    assert_eq!(fields["favorite"], "true");
+    assert!(!dir.join("images").exists());
+    assert!(options.media_only && options.policy == Policy::Skip);
+}

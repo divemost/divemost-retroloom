@@ -1,0 +1,408 @@
+use super::*;
+
+pub fn system_name(id: &str) -> String {
+    match id {
+        "gba" => "Game Boy Advance",
+        "gb" => "Game Boy",
+        "gbc" => "Game Boy Color",
+        "nes" => "Nintendo NES",
+        "snes" => "Super Nintendo",
+        "nds" => "Nintendo DS",
+        "n64" => "Nintendo 64",
+        "psx" => "PlayStation",
+        "megadrive" => "Mega Drive",
+        "mastersystem" => "Master System",
+        "gamegear" => "Game Gear",
+        "segacd" => "Sega CD",
+        "pcengine" => "PC Engine",
+        "neogeo" => "Neo Geo",
+        "fbneo" => "FinalBurn Neo",
+        "arcade" => "Arcade",
+        "virtualboy" => "Virtual Boy",
+        "lynx" => "Atari Lynx",
+        "wswan" => "WonderSwan",
+        "wswanc" => "WonderSwan Color",
+        _ => return id.to_uppercase(),
+    }
+    .to_owned()
+}
+
+fn window_edges(ctx: &Context) {
+    use ResizeDirection::*;
+    let Some(p) = ctx.pointer_hover_pos() else {
+        return;
+    };
+    let bounds = ctx.content_rect().shrink(5.);
+    let dir = match (
+        p.x < bounds.left(),
+        p.x > bounds.right(),
+        p.y < bounds.top(),
+        p.y > bounds.bottom(),
+    ) {
+        (true, _, true, _) => NorthWest,
+        (true, _, _, true) => SouthWest,
+        (_, true, true, _) => NorthEast,
+        (_, true, _, true) => SouthEast,
+        (true, _, _, _) => West,
+        (_, true, _, _) => East,
+        (_, _, true, _) => North,
+        (_, _, _, true) => South,
+        _ => return,
+    };
+    ctx.set_cursor_icon(match dir {
+        North | South => CursorIcon::ResizeVertical,
+        East | West => CursorIcon::ResizeHorizontal,
+        NorthEast | SouthWest => CursorIcon::ResizeNeSw,
+        _ => CursorIcon::ResizeNwSe,
+    });
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+    }
+}
+
+fn nav(ui: &mut Ui, code: &str, name: &str, count: usize, selected: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(r, 5., ui.visuals().selection.bg_fill);
+        p.rect_filled(area(r, 0., 4.), 2., accent(ui));
+    } else if response.hovered() || response.has_focus() {
+        p.rect_filled(r, 5., ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let fg = ui.visuals().text_color();
+    let small = r.width() < 217.;
+    let right = (count.to_string().len() as f32 * 9. + 4.).max(15.);
+    glyph(
+        ui,
+        area(r, if small { 5. } else { 10. }, 24.),
+        code,
+        19.,
+        fg,
+    );
+    let offset = if small { 32. } else { 42. };
+    text(
+        ui,
+        area(r, offset, r.width() - offset - right - 8.),
+        if small && name == "Game Boy Advance" && r.width() < 175. {
+            "GBA"
+        } else {
+            name
+        },
+        FontId::proportional(if small { 13. } else { 15. }),
+        fg,
+        Align::Min,
+    );
+    text(
+        ui,
+        area(r, r.width() - right - 7., right),
+        &count.to_string(),
+        FontId::proportional(14.),
+        fg,
+        Align::Max,
+    );
+    response
+        .on_hover_text(name)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .clicked()
+}
+
+impl Desktop {
+    pub fn choose_folder(&mut self) {
+        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+            self.scan(path)
+        }
+    }
+
+    pub fn chrome(&mut self, ui: &mut Ui, ready: bool) {
+        let custom = cfg!(target_os = "windows");
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        if custom && !maximized {
+            window_edges(&ctx)
+        }
+        Panel::top("titlebar")
+            .frame(
+                Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(Margin::symmetric(14, 6)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(logo) = &self.logo {
+                        ui.add(Image::new(logo).fit_to_exact_size(vec2(32., 32.)));
+                    }
+                    ui.label(title("Retroloom", 21.));
+                    ui.add_space(8.);
+                    ui.separator();
+                    let path = self.root.display().to_string();
+                    let short = if path.is_empty() {
+                        "Open library…".to_owned()
+                    } else {
+                        self.root
+                            .iter()
+                            .rev()
+                            .take(2)
+                            .map(|p| p.to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    };
+                    let limit = (ui.available_width() - 470.).clamp(145., 360.);
+                    let folder = Button::new((
+                        icon(ic::FOLDER_OPEN),
+                        RichText::new(short).size(15.),
+                        icon(ic::CHEVRON_DOWN),
+                    ))
+                    .frame(false)
+                    .truncate();
+                    ui.add_enabled_ui(ready, |ui| {
+                        if ui
+                            .add_sized([limit.min(285.), 32.], folder)
+                            .on_hover_text(if path.is_empty() {
+                                "Open library"
+                            } else {
+                                &path
+                            })
+                            .clicked()
+                        {
+                            self.choose_folder()
+                        }
+                        if ui
+                            .add_enabled(!path.is_empty(), ghost(ic::REFRESH_CW))
+                            .on_hover_text("Rescan library")
+                            .clicked()
+                        {
+                            self.scan(self.root.clone())
+                        }
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if custom {
+                            for (symbol, name, cmd) in [
+                                (ic::X, "Close", ViewportCommand::Close),
+                                (
+                                    ic::SQUARE,
+                                    "Maximize or restore",
+                                    ViewportCommand::Maximized(!maximized),
+                                ),
+                                (ic::MINUS, "Minimize", ViewportCommand::Minimized(true)),
+                            ] {
+                                if ui.add(ghost(symbol)).on_hover_text(name).clicked() {
+                                    ctx.send_viewport_cmd(cmd)
+                                }
+                            }
+                            ui.separator();
+                        }
+                        if ui
+                            .add(ghost(ic::SETTINGS))
+                            .on_hover_text("Settings")
+                            .clicked()
+                        {
+                            self.settings = true
+                        }
+                        if self.collapsed
+                            && ui
+                                .add(ghost(ic::PANEL_RIGHT))
+                                .on_hover_text("Show game details")
+                                .clicked()
+                        {
+                            self.collapsed = false;
+                        }
+                        if ui
+                            .add(Button::new("ScreenScraper").frame(false))
+                            .on_hover_text("Account settings")
+                            .clicked()
+                        {
+                            self.settings_tab = 0;
+                            self.settings = true
+                        }
+                        let (dot, resp) = ui.allocate_exact_size(vec2(10., 14.), Sense::hover());
+                        let (color, tip) = match self.connected {
+                            Some(true) => {
+                                (success_color(ui.visuals()), "Last account check succeeded")
+                            }
+                            Some(false) => {
+                                (ui.visuals().error_fg_color, "Last account check failed")
+                            }
+                            None => (
+                                ui.visuals().weak_text_color(),
+                                "Account not checked this session",
+                            ),
+                        };
+                        ui.painter().circle_filled(dot.center(), 4.5, color);
+                        resp.on_hover_text(tip);
+                        if custom {
+                            let drag =
+                                ui.allocate_response(ui.available_size(), Sense::click_and_drag());
+                            if drag.double_clicked() {
+                                ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized))
+                            }
+                            if drag.drag_started() {
+                                ctx.send_viewport_cmd(ViewportCommand::StartDrag)
+                            }
+                        }
+                    });
+                });
+            });
+        Panel::bottom("footer")
+            .frame(
+                Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(Margin::symmetric(18, 6)),
+            )
+            .show(ui, |ui| {
+                if self.job.is_some() {
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            self.control.stop.store(true, Ordering::Relaxed);
+                        }
+                        if self.total > 0 {
+                            if ui
+                                .button(if self.control.paused.load(Ordering::Relaxed) {
+                                    "Resume"
+                                } else {
+                                    "Pause"
+                                })
+                                .clicked()
+                            {
+                                self.control.paused.fetch_xor(true, Ordering::Relaxed);
+                            }
+                            ui.add(
+                                ProgressBar::new(self.started.len() as f32 / self.total as f32)
+                                    .text(format!("{} / {}", self.started.len(), self.total)),
+                            );
+                        } else {
+                            ui.spinner();
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    if self.info.starts_with("Finished") && self.errors.is_empty() {
+                        ui.label(icon(ic::CHECK).color(success_color(ui.visuals())));
+                    } else if self.info.starts_with("Stopped") || !self.errors.is_empty() {
+                        ui.label(icon(ic::TRIANGLE_ALERT).color(ui.visuals().warn_fg_color));
+                    }
+                    let reserve = if self.backups.is_empty() { 148. } else { 258. };
+                    ui.add_sized(
+                        [(ui.available_width() - reserve).max(100.), 30.],
+                        Button::new(&self.info)
+                            .frame(false)
+                            .right_text("")
+                            .truncate()
+                            .sense(Sense::hover()),
+                    )
+                    .on_hover_text(&self.info);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let arrow = if self.activity.open {
+                            ic::CHEVRON_DOWN
+                        } else {
+                            ic::CHEVRON_UP
+                        };
+                        if ui
+                            .add(
+                                Button::new((icon(ic::TERMINAL), "API log", icon(arrow)))
+                                    .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.activity.open = !self.activity.open;
+                        }
+                        if !self.backups.is_empty() {
+                            ui.menu_button("Backups", |ui| {
+                                for p in &self.backups {
+                                    ui.label(p.display().to_string());
+                                }
+                            });
+                        }
+                    });
+                });
+            });
+    }
+
+    pub fn sidebar(&mut self, ui: &mut Ui, w: f32, ready: bool) {
+        let width = (w * 0.168).clamp(174., 282.);
+        Panel::left("library_navigation")
+            .exact_size(width)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(Margin::symmetric(8, 14)),
+            )
+            .show(ui, |ui| {
+                let mut next = None;
+                let (attention, missing) = self.counts.unwrap_or_default();
+                ui.spacing_mut().item_spacing.y = 4.;
+                ScrollArea::vertical()
+                    .max_height((ui.available_height() - 55.).max(80.))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.);
+                            ui.label(title("Library", 16.).weak());
+                        });
+                        ui.add_space(5.);
+                        for (scope, symbol, name, n) in [
+                            (Scope::All, ic::LAYOUT_GRID, "All games", self.rows.len()),
+                            (
+                                Scope::Attention,
+                                ic::TRIANGLE_ALERT,
+                                "Needs attention",
+                                attention,
+                            ),
+                            (Scope::Missing, ic::IMAGE, "Missing artwork", missing),
+                        ] {
+                            if nav(
+                                ui,
+                                symbol,
+                                name,
+                                n,
+                                self.system.is_empty() && self.scope == scope,
+                            ) {
+                                next = Some((scope, String::new()));
+                            }
+                        }
+                        ui.add_space(12.);
+                        ui.separator();
+                        ui.add_space(10.);
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.);
+                            ui.label(title("Systems", 16.).weak());
+                        });
+                        ui.add_space(4.);
+                        for (id, n) in &self.systems {
+                            let sym = if matches!(
+                                id.as_str(),
+                                "gb" | "gbc" | "gba" | "nds" | "gamegear" | "lynx"
+                            ) {
+                                ic::TABLET
+                            } else {
+                                ic::GAMEPAD_2
+                            };
+                            if nav(ui, sym, &system_name(id), *n, self.system == *id) {
+                                next = Some((Scope::All, id.clone()));
+                            }
+                        }
+                    });
+                if let Some((scope, system)) = next {
+                    self.scope = scope;
+                    self.system = system;
+                    self.reveal = true;
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        ready,
+                        Button::new((icon(ic::CHEVRON_UP), "Eject card"))
+                            .frame(false)
+                            .min_size(vec2(132., 36.)),
+                    )
+                    .clicked()
+                {
+                    self.eject = true;
+                }
+            });
+    }
+}

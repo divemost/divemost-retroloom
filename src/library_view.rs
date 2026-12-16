@@ -76,17 +76,6 @@ impl Field {
     }
 }
 
-/// Tags copied from `gamelist.xml` into each library row.
-pub const TAGS: [&str; 7] = [
-    "name",
-    "developer",
-    "publisher",
-    "genre",
-    "releasedate",
-    "rating",
-    "players",
-];
-
 fn raw(row: &Row, field: Field) -> Option<&str> {
     match field {
         Field::Filename => Some(row.filename.as_str()),
@@ -234,9 +223,11 @@ mod tests {
             },
             filename: file.into(),
             title: String::new(),
-            art: Vec::new(),
             ticked: false,
-            meta: meta.iter().map(|(k, v)| (*k, v.to_string())).collect(),
+            meta: meta
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         }
     }
 

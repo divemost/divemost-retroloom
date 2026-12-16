@@ -115,11 +115,18 @@ fn rating(game: &Value) -> Option<String> {
 pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("retroloom_gameid", "ScreenScraper ID", "/id"),
     ("retroloom_system", "Platform", "/systeme"),
+    ("retroloom_systemid", "Platform ID", "/systeme/id"),
+    ("retroloom_developerid", "Developer ID", "/developpeur/id"),
+    ("retroloom_publisherid", "Publisher ID", "/editeur/id"),
+    ("retroloom_parent", "Parent game ID", "/cloneof"),
+    ("retroloom_score", "Score out of 20", "/note"),
+    ("retroloom_votes", "Votes", "/note/nbvotes"),
     ("retroloom_names", "Regional titles", "/noms"),
     ("retroloom_dates", "Regional release dates", "/dates"),
     ("retroloom_genres", "All genres", "/genres"),
     ("retroloom_families", "Series", "/familles"),
     ("retroloom_modes", "Game modes", "/modes"),
+    ("retroloom_franchises", "Franchises", "/franchises"),
     ("retroloom_themes", "Themes", "/themes"),
     ("retroloom_styles", "Styles", "/styles"),
     ("retroloom_controls", "Controls", "/controles"),
@@ -148,13 +155,21 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("retroloom_serial", "Serial number", "/rom/serial"),
     ("retroloom_version", "Version", "/rom/version"),
     ("retroloom_revision", "Revision", "/rom/revision"),
+    ("retroloom_romsupport", "ROM format", "/rom/romsupport"),
+    ("retroloom_romparent", "Parent ROM ID", "/rom/romcloneof"),
+    ("retroloom_beta", "Beta", "/rom/rombeta"),
+    ("retroloom_demo", "Demo", "/rom/romdemo"),
+    ("retroloom_proto", "Prototype", "/rom/romproto"),
     ("retroloom_crc", "CRC32", "/rom/romcrc"),
     ("retroloom_md5", "MD5", "/rom/rommd5"),
     ("retroloom_sha1", "SHA-1", "/rom/romsha1"),
 ];
 
 fn catalogue_field(value: &Value, language: &str) -> Option<String> {
-    let scalar = |v: &Value| string(Some(v)).or_else(|| v.as_number().map(ToString::to_string));
+    let scalar = |v: &Value| match v {
+        Value::Number(_) | Value::Bool(_) => Some(v.to_string()),
+        _ => string(Some(v)),
+    };
     let entries = value
         .as_array()
         .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
@@ -202,7 +217,18 @@ pub fn normalize(game: &Value, language: &str, regions: &[&str]) -> GameMetadata
         catalogue: CATALOGUE
             .iter()
             .filter_map(|&(tag, _, pointer)| {
-                Some((tag, catalogue_field(game.pointer(pointer)?, language)?))
+                let alternate = match tag {
+                    "retroloom_regions" => "/rom/romregions",
+                    "retroloom_languages" => "/rom/romlangues",
+                    "retroloom_serial" => "/rom/romserial",
+                    "retroloom_version" => "/rom/romversion",
+                    "retroloom_revision" => "/rom/romrevision",
+                    _ => "",
+                };
+                let read = |key| catalogue_field(game.pointer(key)?, language);
+                let value = read(pointer)
+                    .or_else(|| (!alternate.is_empty()).then(|| read(alternate)).flatten())?;
+                Some((tag, value))
             })
             .collect(),
     }
@@ -267,6 +293,21 @@ mod tests {
         );
         assert_eq!(rating(&serde_json::json!({"note":{"text":"25"}})), None);
     }
+    #[test]
+    fn reads_alternate_rom_fields_and_ids_without_guessing_a_rom() {
+        let game = serde_json::json!({
+            "systeme":{"id":12,"text":"Game Boy Advance"},
+            "rom":{"romserial":"AAA", "romversion":"v1", "romdemo":false, "romlangues":["en","nl"]},
+            "roms":[{"serial":"another ROM"}]
+        });
+        let result = normalize(&game, "nl", &["eu"]);
+        assert_eq!(result.catalogue["retroloom_systemid"], "12");
+        assert_eq!(result.catalogue["retroloom_serial"], "AAA");
+        assert_eq!(result.catalogue["retroloom_languages"], "en, nl");
+        assert_eq!(result.catalogue["retroloom_demo"], "false");
+        assert_eq!(result.catalogue["retroloom_version"], "v1");
+    }
+
     #[test]
     fn missing_metadata_is_not_fabricated() {
         assert_eq!(

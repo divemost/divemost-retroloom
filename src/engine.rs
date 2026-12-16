@@ -104,6 +104,18 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Force a new lookup even for marked games, preserving every media reference.
+    pub fn metadata_refresh(&self) -> Self {
+        Self {
+            repair_cover: false,
+            media_only: false,
+            kinds: vec![],
+            policy: Policy::Replace,
+            preview: false,
+            ..self.clone()
+        }
+    }
+
     /// A one-off repair must not change the user's normal batch settings.
     pub fn cover_repair(&self) -> Self {
         Self {
@@ -792,12 +804,19 @@ pub async fn run(
                 continue;
             }
             if skips[k] == Some(Skip::Policy) {
-                control.log.note("Skipped by library policy.");
+                let reason = if existing.is_none() {
+                    "Skipped because media-only mode needs a listed game."
+                } else if settings.policy == Policy::Skip {
+                    "Skipped because Skip listed is enabled."
+                } else if !settings.media_only && existing.is_some_and(|f| f.contains_key(&marker))
+                {
+                    "Skipped because this game already has a scrape marker. Use Refresh metadata to update it."
+                } else {
+                    "Skipped because the requested fields are already present."
+                };
+                control.log.note(reason);
                 summary.skipped += 1;
-                (batch.send)(Event::Progress(
-                    rom.path.clone(),
-                    "Skipped by policy".into(),
-                ));
+                (batch.send)(Event::Progress(rom.path.clone(), reason.into()));
                 continue;
             }
             let local = match next.take() {
