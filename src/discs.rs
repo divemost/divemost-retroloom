@@ -57,24 +57,36 @@ fn read_descriptor(path: &Path) -> io::Result<String> {
 }
 
 /// Join `name` below `dir`, checking every component. `nested` allows subfolders.
-fn confined(dir: &Path, name: &str, nested: bool) -> io::Result<PathBuf> {
+/// Join `name` below `dir` by text alone. `nested` allows subfolders.
+fn lexical(dir: &Path, name: &str, nested: bool) -> io::Result<PathBuf> {
     let name = name.trim();
     let bad = name.is_empty()
         || name.len() > 1024
         || name.contains(['\\', ':', '\u{fffd}'])
         || name.chars().any(char::is_control)
         || name.starts_with('/')
-        || (!nested && name.contains('/'));
+        || (!nested && name.contains('/'))
+        || name.split('/').any(|part| matches!(part, "" | "." | ".."));
     if bad {
         return Err(invalid("Disc descriptor names a file outside its folder"));
     }
-    let mut path = dir.to_owned();
-    for part in name.split('/') {
-        if matches!(part, "" | "." | "..") {
-            return Err(invalid("Disc descriptor names a file outside its folder"));
-        }
-        path.push(part);
-        if !safe(&path) {
+    Ok(name
+        .split('/')
+        .fold(dir.to_owned(), |path, part| path.join(part)))
+}
+
+/// [`lexical`], then require a regular file with no link or reparse point in
+/// any component below `dir`.
+fn confined(dir: &Path, name: &str, nested: bool) -> io::Result<PathBuf> {
+    let path = lexical(dir, name, nested)?;
+    let mut current = dir.to_owned();
+    for part in path
+        .strip_prefix(dir)
+        .map_err(|_| invalid("Invalid path"))?
+        .components()
+    {
+        current.push(part);
+        if !safe(&current) {
             return Err(invalid("Disc descriptor names a missing or unsafe file"));
         }
     }
@@ -121,15 +133,52 @@ pub fn first_data_track(cue: &Path) -> io::Result<PathBuf> {
 }
 
 /// The first disc an M3U playlist lists.
+fn entries(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.lines()
+        .map(|l| l.trim().trim_start_matches('\u{feff}'))
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.replace('\\', "/"))
+}
+
 pub fn first_disc(m3u: &Path) -> io::Result<PathBuf> {
     let text = read_descriptor(m3u)?;
     let dir = m3u.parent().ok_or_else(|| invalid("Invalid M3U path"))?;
-    let entry = text
-        .lines()
-        .map(|l| l.trim().trim_start_matches('\u{feff}'))
-        .find(|l| !l.is_empty() && !l.starts_with('#'))
+    let entry = entries(&text)
+        .next()
         .ok_or_else(|| invalid("M3U playlist is empty"))?;
-    confined(dir, &entry.replace('\\', "/"), true)
+    confined(dir, &entry, true)
+}
+
+/// Most discs one playlist may list. Larger files are probably not playlists.
+const MAX_PLAYLIST_ENTRIES: usize = 64;
+
+/// Paths of the discs an M3U playlist lists inside its folder, by text alone.
+/// They're only used to hide those discs from the library, so a listed file
+/// doesn't have to exist, and its case may differ (playlists from Windows).
+pub fn listed_discs(m3u: &Path) -> Vec<PathBuf> {
+    let (Ok(text), Some(dir)) = (read_descriptor(m3u), m3u.parent()) else {
+        return Vec::new();
+    };
+    entries(&text)
+        .take(MAX_PLAYLIST_ENTRIES)
+        .filter_map(|entry| lexical(dir, &entry, true).ok())
+        .collect()
+}
+
+/// Drop discs that a playlist in the same list already covers, so a multi-disc
+/// game is listed and scraped once, through its M3U. Paths compare without case
+/// because FAT and exFAT cards ignore it.
+pub fn without_playlist_discs(roms: Vec<Rom>) -> Vec<Rom> {
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let listed: std::collections::HashSet<String> = roms
+        .iter()
+        .filter(|r| extension(&r.path) == "m3u")
+        .flat_map(|r| listed_discs(&r.path))
+        .map(|p| key(&p))
+        .collect();
+    roms.into_iter()
+        .filter(|r| extension(&r.path) == "m3u" || !listed.contains(&key(&r.path)))
+        .collect()
 }
 
 fn hash_file(path: &Path, stop: &AtomicBool) -> io::Result<Option<Fingerprint>> {
@@ -213,6 +262,39 @@ mod tests {
         let plan = plan(&rom(d.path().join("Saga.m3u")), &AtomicBool::new(false)).unwrap();
         assert_eq!(plan.name, "Saga.m3u");
         assert_eq!(plan.hash.unwrap().crc32, "352441c2");
+    }
+
+    #[test]
+    fn discs_listed_by_a_playlist_are_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        let psx = d.path().join("psx");
+        fs::create_dir_all(psx.join("sub")).unwrap();
+        for name in [
+            "Saga (Disc 1).chd",
+            "sub/Saga (Disc 2).CHD",
+            "Solo.chd",
+            "Other.chd",
+        ] {
+            fs::write(psx.join(name), b"MComprHD").unwrap();
+        }
+        // Mixed case and backslashes, as playlists made on Windows often have.
+        fs::write(
+            psx.join("Saga.m3u"),
+            "saga (disc 1).chd\nsub\\Saga (Disc 2).chd\n../Other.chd\nmissing.chd\n",
+        )
+        .unwrap();
+        let names: Vec<_> = crate::roms::scan(d.path())
+            .unwrap()
+            .into_iter()
+            .map(|r| {
+                r.path
+                    .strip_prefix(&psx)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["Other.chd", "Saga.m3u", "Solo.chd"]);
     }
 
     #[test]

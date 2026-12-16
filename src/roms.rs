@@ -86,7 +86,7 @@ pub fn discover(
         }
     }
     result.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(result)
+    Ok(crate::discs::without_playlist_discs(result))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

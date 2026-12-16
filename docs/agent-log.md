@@ -14,13 +14,33 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check: the media URL hosts and whether the `#screenscraperserveur#` placeholder appears in JSON output; the region of `noms`; the `ssuser` limit fields; the JSON shape of `genres` (`principale`, `noms[].langue`), `dates` and `note`; and whether arcade set names (`sf2.zip`, system 75 or 142) match by name alone. Don't commit the raw response; its URLs contain credentials.
 2. **Check the marker on a device.** Confirm that KNULLI accepts and keeps `<scrap name="ScreenScraper" date="YYYYMMDDTHHMMSS" />`. The date is written in UTC; KNULLI reads it as local time.
 3. **Disc follow-ups.**
-   - Discs an M3U lists are also scraped as separate games unless they sit in a hidden folder; skip them automatically.
    - Check live whether ScreenScraper matches Redump data-track hashes for PSX, Sega CD and PC Engine CD.
    - A single BIN holding every track is hashed whole and probably won't match.
    - A PBP's `DISC_ID` (PARAM.SFO) could be sent as `serialnum`, and the CHD header SHA1 might match.
 4. **Systems not mapped yet.** naomi/naomi2 (lst, bin, dat), cps1/cps2/cps3 (not confirmed to exist in KNULLI's `es_systems.yml`), Atari 8-bit disk formats under atari5200, MSX disk images, and the rest of KNULLI's systems.
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Hide discs an M3U lists
+
+Branch `feat/foundation`. Committed as "Hide discs that an M3U playlist lists". The owner asked for this follow-up to disc identification.
+
+### Changes
+
+- **`discs::without_playlist_discs`**, called at the end of `roms::discover`, drops any discovered disc that an M3U in the library lists. A multi-disc game is now listed and scraped once, through its playlist. This affects the library view and scraping alike.
+- **`discs::listed_discs(m3u)`** reads up to 64 entries. Each entry gets only a text check (`lexical`: no `..`, absolute or drive paths, control characters) and is joined below the playlist's folder. It doesn't need to exist, and paths compare without case, so playlists made on Windows with different case or backslashes still match on a case-sensitive Linux copy.
+- **`confined`** is now `lexical` plus the file-system checks (each component `safe`, a regular file at the end). Identification still uses `confined`, so nothing is hashed without the full checks.
+- **README.** The multi-disc text now describes the automatic behaviour; the advice to use a hidden folder is gone.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 53 tests. New test: `discs::tests::discs_listed_by_a_playlist_are_dropped`, which covers case differences, backslashes, a subfolder, a `..` entry that must not hide anything, and a missing entry.
+
+### Note
+
+If a playlist's discs can't be resolved for identification (for example, a case mismatch on a case-sensitive filesystem), they are still hidden, and the M3U itself fails with "Disc descriptor names a missing or unsafe file". The original card's FAT or exFAT filesystem ignores case, so this only affects copies on Linux filesystems.
 
 ---
 
