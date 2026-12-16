@@ -10,7 +10,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - run: cargo +stable build --release --locked
+      - name: Compile the release executable
+        shell: bash
+        run: bash .github/cargo-check.sh build --release --locked
       - name: Build and verify per-user installer
         shell: pwsh
         run: |

@@ -16,16 +16,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: rustup toolchain install stable --component rustfmt,clippy
       - run: cargo +stable fmt --check
-      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Check every target with Clippy
+        shell: bash
+        run: bash .github/cargo-check.sh clippy --locked --all-targets -- -D warnings
       - name: Test every target
         shell: bash
-        run: |
-          set -o pipefail
-          cargo +stable test --all-targets --locked 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
-            summary=$(tail -25 "$RUNNER_TEMP/tests.log" | tr -d '\r' | tr '\n' ' ')
-            echo "::error::${summary:0:3500}"
-            exit 1
-          }
+        run: bash .github/cargo-check.sh test --all-targets --locked
   audit:
     runs-on: ubuntu-latest
     steps:
