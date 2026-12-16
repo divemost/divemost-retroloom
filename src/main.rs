@@ -24,7 +24,7 @@ use retroloom::{
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering, mpsc},
     time::Duration,
 };
@@ -51,6 +51,16 @@ struct Preferences {
     media_height: Option<f32>,
     sort: Field,
     descending: bool,
+    /// Libraries opened before, newest first. The first one opens at startup.
+    recent: Vec<PathBuf>,
+}
+
+const RECENT_LIBRARIES: usize = 8;
+
+fn remember(recent: &mut Vec<PathBuf>, root: &Path) {
+    recent.retain(|p| p != root);
+    recent.insert(0, root.to_path_buf());
+    recent.truncate(RECENT_LIBRARIES);
 }
 
 /// Where a game stands in the current scrape or preview.
@@ -302,6 +312,9 @@ impl Desktop {
         self.player = None;
         let aliases = self.prefs.aliases.clone();
         self.start("Reading library…", move |tx, ctl| {
+            if !root.is_dir() {
+                return Err(format!("Library folder not found: {}", root.display()));
+            }
             let (root, rows) = library(root, aliases, &ctl)?;
             let count = rows.len();
             let _ = tx.send(Message::Library(root, rows));
@@ -517,6 +530,7 @@ impl Desktop {
                         .collect();
                     self.player = None;
                     self.root = root;
+                    remember(&mut self.prefs.recent, &self.root);
                     self.rows = rows;
                     self.anchor = None;
                     self.generation += 1;
@@ -1056,6 +1070,8 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             if let Some(root) = std::env::args_os().nth(1) {
                 app.scan(root.into())
+            } else if let Some(last) = app.prefs.recent.first().cloned() {
+                app.scan(last)
             }
             Ok(Box::new(app))
         }),
@@ -1065,6 +1081,23 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recent_libraries_put_the_latest_first_without_duplicates() {
+        let mut recent = Vec::new();
+        for n in 0..10 {
+            remember(&mut recent, Path::new(&format!("/lib/{n}")));
+        }
+        remember(&mut recent, Path::new("/lib/5"));
+        assert_eq!(recent.len(), RECENT_LIBRARIES);
+        assert_eq!(recent[0], Path::new("/lib/5"));
+        assert_eq!(recent[1], Path::new("/lib/9"));
+        assert_eq!(
+            recent.iter().filter(|p| *p == Path::new("/lib/5")).count(),
+            1
+        );
+        assert!(!recent.contains(&PathBuf::from("/lib/1")));
+    }
+
     #[test]
     fn a_picked_media_tab_stays_when_another_game_is_selected() {
         let mut app = Desktop::default();

@@ -4,7 +4,7 @@ The list and gallery are two views of one library. Preserve the active system, s
 
 ## Layout
 
-- Keep the library picker, rescan, account status and settings in the top bar. Highlight the folder and rescan controls on hover. Rotate the refresh icon during scans and scrapes. Windows integrates the window controls. Linux and macOS retain native decorations.
+- Keep the library picker, rescan, account status and settings in the top bar. Every top bar button shows the hover background: the folder, rescan, ScreenScraper, Settings and window controls (frame hidden until hovered). Once a library has been opened, the folder button opens a menu with up to eight recent libraries (the current one selected), **Open folder…** and **Clear recent libraries**; with none it opens the folder picker directly. The last library opens at startup; a missing folder only shows a status message. Rotate the refresh icon during scans and scrapes. Windows integrates the window controls. Linux and macOS retain native decorations.
 - Use the left rail for library scopes and system counts.
 - Put the title, count, preview and primary scrape action above search, filter and the list/gallery switch. At narrow widths shorten button labels and retain tooltips.
 - List rows are 66 points tall. Show the title over the filename, then the system, last scrape outcome and cover availability. Gallery tiles fit the whole cover with a title and system below. Missing artwork uses a cartridge outline.

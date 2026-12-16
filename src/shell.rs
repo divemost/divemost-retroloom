@@ -107,7 +107,45 @@ fn nav(ui: &mut Ui, code: &str, name: &str, count: usize, selected: bool) -> boo
         .clicked()
 }
 
+/// The last two parts of a library path, as shown in the title bar.
+fn short_path(path: &Path) -> String {
+    let parts: Vec<_> = path.iter().map(|p| p.to_string_lossy()).collect();
+    parts[parts.len().saturating_sub(2)..].join(" / ")
+}
+
+/// A title bar icon button: no frame until hovered, like the library button.
+fn bar_button(code: &str) -> Button<'static> {
+    ghost(code).frame(true).frame_when_inactive(false)
+}
+
 impl Desktop {
+    fn recent_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(240.);
+        ui.label(RichText::new("Recent libraries").color(ui.visuals().weak_text_color()));
+        let mut open = None;
+        for path in &self.prefs.recent {
+            let current = *path == self.root;
+            if ui
+                .selectable_label(current, short_path(path))
+                .on_hover_text(path.display().to_string())
+                .clicked()
+                && !current
+            {
+                open = Some(path.clone());
+            }
+        }
+        ui.separator();
+        if ui.button((icon(ic::FOLDER_OPEN), "Open folder…")).clicked() {
+            self.choose_folder();
+        }
+        if ui.button("Clear recent libraries").clicked() {
+            self.prefs.recent.retain(|p| *p == self.root);
+        }
+        if let Some(path) = open {
+            self.scan(path);
+        }
+    }
+
     pub fn choose_folder(&mut self) {
         if let Some(path) = rfd::FileDialog::new().pick_folder() {
             self.scan(path)
@@ -176,16 +214,7 @@ impl Desktop {
                     let short = if path.is_empty() {
                         "Open library…".to_owned()
                     } else {
-                        self.root
-                            .iter()
-                            .rev()
-                            .take(2)
-                            .map(|p| p.to_string_lossy())
-                            .collect::<Vec<_>>()
-                            .into_iter()
-                            .rev()
-                            .collect::<Vec<_>>()
-                            .join(" / ")
+                        short_path(&self.root)
                     };
                     let limit = (ui.available_width() - 470.).clamp(145., 360.);
                     let folder = Button::new((
@@ -195,7 +224,7 @@ impl Desktop {
                     ))
                     .frame_when_inactive(false)
                     .truncate();
-                    if ui
+                    let library = ui
                         .add_enabled_ui(ready, |ui| {
                             ui.add_sized([limit.min(285.), 32.], folder)
                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -204,11 +233,15 @@ impl Desktop {
                                 } else {
                                     &path
                                 })
-                                .clicked()
                         })
-                        .inner
-                    {
-                        self.choose_folder()
+                        .inner;
+                    // With no recent libraries the button goes straight to the folder picker.
+                    if self.prefs.recent.is_empty() {
+                        if library.clicked() {
+                            self.choose_folder()
+                        }
+                    } else {
+                        Popup::menu(&library).show(|ui| self.recent_menu(ui));
                     }
                     if self.refresh_button(ui, ready && !path.is_empty()) {
                         self.scan(self.root.clone());
@@ -224,21 +257,25 @@ impl Desktop {
                                 ),
                                 (ic::MINUS, "Minimize", ViewportCommand::Minimized(true)),
                             ] {
-                                if ui.add(ghost(symbol)).on_hover_text(name).clicked() {
+                                if ui.add(bar_button(symbol)).on_hover_text(name).clicked() {
                                     ctx.send_viewport_cmd(cmd)
                                 }
                             }
                             ui.separator();
                         }
                         if ui
-                            .add(ghost(ic::SETTINGS))
+                            .add(bar_button(ic::SETTINGS))
                             .on_hover_text("Settings")
                             .clicked()
                         {
                             self.settings = true
                         }
                         if ui
-                            .add(Button::new("ScreenScraper").frame(false))
+                            .add(
+                                Button::new("ScreenScraper")
+                                    .frame_when_inactive(false)
+                                    .min_size(vec2(0., 32.)),
+                            )
                             .on_hover_text("Account settings")
                             .clicked()
                         {

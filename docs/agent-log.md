@@ -27,6 +27,22 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Recent libraries, reopen the last library, top bar hover
+
+Branch `feat/foundation`. The owner tested the `3abaee9` installer (Windows alpha artifacts run `49825031434`, passed) and asked for three UI changes: a drop-down of recent locations on the library button, opening the last library automatically at startup, and hover highlights on the top-right buttons.
+
+- `Preferences.recent` (saved with the other preferences) holds up to 8 libraries, newest first. `remember()` adds the root when a library finishes loading (`Message::Library`).
+- `src/shell.rs`: when there are recent libraries, the library button opens `recent_menu` (`Popup::menu`): the libraries by their last two path parts (full path on hover, current one selected), then **Open folder…** and **Clear recent libraries** (keeps the current one). With none, it opens the folder picker as before.
+- Startup scans `recent[0]` when no folder is given on the command line. `scan` checks `is_dir` in its worker thread, so an offline share doesn't block the window and shows "Library folder not found: …" in the status bar. Missing entries stay in the list.
+- The top-right buttons used `frame(false)`, which in egui draws no frame even on hover. `bar_button()` (Settings, window controls) and the ScreenScraper button now use `frame_when_inactive(false)`, like the folder and rescan buttons. Other `ghost()` buttons (player, Settings close) are unchanged.
+- README and DESIGN.md describe the menu, the auto-open and the hover.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 78 tests, including `tests::recent_libraries_put_the_latest_first_without_duplicates`. There's no display on this machine, so nobody has opened the menu or checked the hover in the running app; the owner will check them in the next installer.
+
+---
+
 ## 2026-12-16 · Claude · Autoplay video and keep the chosen media tab
 
 Branch `feat/foundation`. The owner tested the `209c4ca` installer (Windows alpha artifacts run `49821274115`; it passed and also proves the `raw_arg` quoting compiles). Then they asked: "make the video play automatically when going to that in the game details. Also stay on that game details page wen changing game. Dont reset to cover everytime." Both are UI changes the owner asked for; nothing else in the design changed.
