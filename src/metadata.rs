@@ -38,9 +38,20 @@ fn localized(
     None
 }
 
+/// First usable entry regardless of its region or language.
+fn any(value: Option<&Value>, field: &str) -> Option<String> {
+    value?
+        .as_array()?
+        .iter()
+        .find_map(|entry| string(entry.get(field)))
+}
+
 pub fn normalize(game: &Value, language: &str, regions: &[&str]) -> GameMetadata {
     GameMetadata {
-        name: localized(game.get("noms"), "text", "region", regions),
+        // ScreenScraper often stores the canonical title only under region "ss".
+        name: localized(game.get("noms"), "text", "region", regions)
+            .or_else(|| localized(game.get("noms"), "text", "region", &["ss"]))
+            .or_else(|| any(game.get("noms"), "text")),
         description: localized(game.get("synopsis"), "text", "langue", &[language, "en"]),
         developer: string(game.pointer("/developpeur/text")),
         publisher: string(game.pointer("/editeur/text")),
@@ -60,6 +71,19 @@ mod tests {
         let result = normalize(&game, "nl", &["eu", "wor", "us"]);
         assert_eq!(result.name.as_deref(), Some("EU title"));
         assert_eq!(result.description.as_deref(), Some("English description"));
+    }
+    #[test]
+    fn title_falls_back_to_screenscraper_then_any_region() {
+        let ss = serde_json::json!({"noms": [{"region":"br","text":"BR"},{"region":"ss","text":"SS title"}]});
+        assert_eq!(
+            normalize(&ss, "en", &["eu"]).name.as_deref(),
+            Some("SS title")
+        );
+        let other = serde_json::json!({"noms": [{"region":"br","text":"BR title"}]});
+        assert_eq!(
+            normalize(&other, "en", &["eu"]).name.as_deref(),
+            Some("BR title")
+        );
     }
     #[test]
     fn missing_metadata_is_not_fabricated() {

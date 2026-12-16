@@ -36,7 +36,7 @@ impl Provider for ScreenScraper<'_> {
     }
     async fn media(&self, url: &str, video: bool) -> Result<Vec<u8>, ApiError> {
         self.0.reserve().await?;
-        media::fetch_logged(url, video, &self.0.log)
+        media::fetch_logged(&self.0.http, url, video, &self.0.log)
             .await
             .map_err(|e| match e {
                 media::DownloadError::Http(429..=431) => ApiError::RateLimited,
@@ -313,7 +313,8 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             .regions
             .split(',')
             .map(str::trim)
-            .chain(["wor", "us", "eu", "jp"])
+            .filter(|r| !r.is_empty())
+            .chain(["wor", "us", "eu", "jp", "ss"])
             .collect();
         // The selected identity is checked again on every lookup, never an array offset.
         let data = if let Some(games) = data.as_array() {
@@ -397,12 +398,32 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             (self.send)(status(format!("Downloading {}…", kind.tag())));
             ctl.log.media(kind);
             let video = kind == MediaKind::Video;
-            let bytes = ctl
+            let bytes = match ctl
                 .interruptible(self.provider.media(&url, video))
                 .await
-                .ok_or_else(|| Problem::Error("Cancelled".into()))??;
-            *kind.slot(&mut entry) =
-                Some(media::store(dir, &bytes, video, &ctl.stop).map_err(|e| {
+                .ok_or_else(|| Problem::Error("Cancelled".into()))?
+            {
+                Ok(bytes) => bytes,
+                // Quota and account problems stop the batch. Other media failures only
+                // skip this media type and keep the game's metadata.
+                Err(
+                    e @ (ApiError::RateLimited
+                    | ApiError::Authentication
+                    | ApiError::MissingCredentials),
+                ) => return Err(e.into()),
+                Err(e) => {
+                    ctl.log.failure(&e);
+                    ctl.log.warning("Media skipped. Game metadata is kept.");
+                    note.push_str(&format!(" · {} unavailable ({e})", kind.tag()));
+                    continue;
+                }
+            };
+            match media::store(dir, &bytes, video, &ctl.stop) {
+                Ok(path) => *kind.slot(&mut entry) = Some(path),
+                Err(media::DownloadError::Cancelled) => {
+                    return Err(Problem::Error("Cancelled".into()));
+                }
+                Err(e) => {
                     ctl.log.error(match e {
                         media::DownloadError::InvalidMedia => {
                             "Downloaded media failed format validation."
@@ -410,8 +431,10 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                         media::DownloadError::TooLarge => "Downloaded media exceeds size limits.",
                         _ => "Could not store downloaded media.",
                     });
-                    Problem::Error(format!("{} storage or format error ({e:?})", kind.tag()))
-                })?);
+                    ctl.log.warning("Media skipped. Game metadata is kept.");
+                    note.push_str(&format!(" · {} not saved ({e:?})", kind.tag()));
+                }
+            }
         }
         (self.send)(status(note));
         Ok(entry)
@@ -444,7 +467,8 @@ pub async fn run(
     for (dir, items) in groups {
         let before = gamelist::read(&dir)?;
         let xml = before.as_deref().unwrap_or("<gameList>\n</gameList>\n");
-        let index = gamelist::index(xml)?;
+        let folder = dir.file_name().and_then(|f| f.to_str());
+        let index = gamelist::index_in(xml, folder)?;
         let mut entries = Vec::new();
         for (rom, key) in items {
             control.wait().await;
@@ -459,8 +483,10 @@ pub async fn run(
             );
             let existing = index.get(&key);
             let done = existing.is_some_and(|fields| {
+                // Developer, publisher and players are often absent on ScreenScraper.
+                // Requiring them would query those games again on every Fill run.
                 let metadata_complete = settings.media_only
-                    || ["name", "desc", "developer", "publisher", "players"]
+                    || ["name", "desc"]
                         .iter()
                         .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
                 metadata_complete
@@ -538,7 +564,7 @@ pub async fn run(
             break;
         }
         if !entries.is_empty() {
-            let after = gamelist::merge_with(xml, &entries, |tag, value| {
+            let after = gamelist::merge_with(xml, folder, &entries, |tag, value| {
                 settings.policy == Policy::Replace
                     || (settings.kinds.iter().any(|k| k.tag() == tag) && missing_file(&dir, value))
             })?;

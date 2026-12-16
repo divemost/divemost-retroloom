@@ -42,6 +42,7 @@ enum Message {
     Update(Event),
     Done(String),
     Artwork(PathBuf, ColorImage),
+    AccountSaved,
 }
 #[derive(Default)]
 struct Desktop {
@@ -93,8 +94,13 @@ fn library(
         roms::check_cancel(&ctl.stop).map_err(|e| e.to_string())?;
         let (dir, key) = engine::location(&root, &rom).map_err(|e| e.to_string())?;
         if dir != last {
+            let folder = dir.file_name().and_then(|f| f.to_str());
             index = gamelist::read(&dir)
-                .and_then(|v| v.as_deref().map(gamelist::index).transpose())
+                .and_then(|v| {
+                    v.as_deref()
+                        .map(|xml| gamelist::index_in(xml, folder))
+                        .transpose()
+                })
                 .map_err(|e| format!("{} · {e}", dir.display()))?
                 .unwrap_or_default();
             last = dir.clone();
@@ -329,6 +335,7 @@ impl Desktop {
                     Event::Saved(_, Some(path)) => self.backups.push(path),
                     _ => {}
                 },
+                Ok(Message::AccountSaved) => self.account = Credentials::default(),
                 Ok(Message::Done(s)) => {
                     self.info = s;
                     self.total = 0;
@@ -375,11 +382,13 @@ impl Desktop {
         ui.add_enabled_ui(self.job.is_none(), |ui| {
             ui.horizontal(|ui| {
                 if ui.add(primary("Save to keyring")).clicked() {
-                    let c = std::mem::take(&mut self.account);
-                    self.start("Saving…", move |_, _| {
-                        c.save()
-                            .map(|_| "Saved securely".into())
-                            .map_err(|e| e.to_string())
+                    // Clear the fields only after a successful save, so a locked
+                    // keyring or an empty field doesn't lose what was typed.
+                    let c = self.account.clone();
+                    self.start("Saving…", move |tx, _| {
+                        c.save().map_err(|e| e.to_string())?;
+                        let _ = tx.send(Message::AccountSaved);
+                        Ok("Saved securely".into())
                     })
                 }
                 if ui.button("Test saved account").clicked() {

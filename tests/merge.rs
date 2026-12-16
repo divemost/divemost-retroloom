@@ -58,3 +58,47 @@ fn concurrent_writer_cannot_publish_or_replace() {
     assert!(commit(dir.path(), Some(original), "<gameList></gameList>").is_err());
     assert_eq!(read(dir.path()).unwrap().as_deref(), Some(original));
 }
+
+#[test]
+fn absolute_unusual_and_duplicate_paths_do_not_block_the_system() {
+    let original = "<gameList>\
+<game><path>/userdata/roms/gba/a.gba</path><name>Abs</name></game>\
+<game><path>C:\\odd\\x.gba</path><name>Odd</name></game>\
+<game><path>./b.gba</path><name>First</name></game>\
+<game><path>./b.gba</path><name>Second</name></game>\
+</gameList>";
+    let resolved = index_in(original, Some("gba")).unwrap();
+    assert_eq!(resolved["./a.gba"]["name"], "Abs");
+    assert_eq!(resolved["./b.gba"]["name"], "First");
+    assert_eq!(resolved.len(), 2);
+    assert_eq!(index(original).unwrap().len(), 1);
+
+    let entry = |rom: &str| GameEntry {
+        rom: rom.into(),
+        metadata: GameMetadata {
+            description: Some(format!("{rom} desc")),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let merged = merge(original, &[entry("b.gba")], false).unwrap();
+    assert_eq!(merged.matches("<path>./b.gba</path>").count(), 2);
+    assert_eq!(merged.matches("b.gba desc").count(), 1);
+    assert!(merged.contains("<name>Odd</name>"));
+}
+
+#[test]
+fn staged_files_are_not_named_like_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    commit(dir.path(), None, "<gameList/>").unwrap();
+    let backup = commit(dir.path(), Some("<gameList/>"), "<gameList></gameList>")
+        .unwrap()
+        .unwrap();
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".bak") || n.ends_with(".tmp"))
+        .collect();
+    assert_eq!(names, [backup.file_name().unwrap().to_str().unwrap()]);
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), "<gameList/>");
+}

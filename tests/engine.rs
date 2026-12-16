@@ -268,3 +268,53 @@ async fn session_log_explains_fallback_without_library_or_provider_text() {
             && !e.text.contains("mock:")));
     }
 }
+
+struct NoMedia;
+impl Provider for NoMedia {
+    async fn game(&self, _: &str, _: &str, _: Option<&Fingerprint>) -> Result<Value, ApiError> {
+        Ok(json!({"noms":[{"region":"ss","text":"Only SS"}],"medias":[
+            {"type":"ss","region":"wor","url":"mock:gone"},
+            {"type":"box-2D","region":"wor","url":"mock:limit"}]}))
+    }
+    async fn media(&self, url: &str, _: bool) -> Result<Vec<u8>, ApiError> {
+        Err(if url == "mock:limit" {
+            ApiError::RateLimited
+        } else {
+            ApiError::Http(404)
+        })
+    }
+}
+
+#[tokio::test]
+async fn failed_media_keeps_metadata_but_quota_still_stops() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.gba"), b"abc").unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let ctl = Control::default();
+    let mut options = Options {
+        kinds: vec![MediaKind::Screenshot],
+        preview: false,
+        ..Default::default()
+    };
+    let mut note = String::new();
+    let summary = run(d.path(), &roms, &NoMedia, &options, &ctl, |e| {
+        if let Event::Progress(_, s) = e {
+            note = s
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!((summary.prepared, summary.failed), (1, 0));
+    assert!(note.contains("image unavailable"));
+    let xml = gamelist::read(&dir).unwrap().unwrap();
+    assert!(xml.contains("<name>Only SS</name>") && !xml.contains("<image>"));
+
+    fs::remove_file(dir.join("gamelist.xml")).unwrap();
+    options.kinds = vec![MediaKind::Box2d];
+    let summary = run(d.path(), &roms, &NoMedia, &options, &ctl, |_| {})
+        .await
+        .unwrap();
+    assert!(summary.blocked && summary.failed == 1);
+}

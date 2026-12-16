@@ -19,13 +19,35 @@ pub enum MediaFormat {
     Mp4,
 }
 
+/// ScreenScraper can return media URLs with this placeholder instead of a host.
+const SERVER_PLACEHOLDER: &str = "#screenscraperserveur#";
+
+/// Media is served from ScreenScraper hosts such as www, neoclone or clone, not only
+/// from the API host. Accept HTTPS on port 443 for screenscraper.fr and its subdomains.
+fn trusted_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host == "screenscraper.fr" || host.ends_with(".screenscraper.fr")
+}
+
 fn approved_url(raw: &str) -> Result<reqwest::Url, DownloadError> {
     if raw.len() > 8192 || raw.chars().any(char::is_control) {
         return Err(DownloadError::InvalidUrl);
     }
+    let raw = raw.trim();
+    let expanded;
+    let raw = match raw.strip_prefix(SERVER_PLACEHOLDER) {
+        Some(rest) => {
+            expanded = format!(
+                "https://www.screenscraper.fr/{}",
+                rest.trim_start_matches('/')
+            );
+            expanded.as_str()
+        }
+        None => raw,
+    };
     let url = reqwest::Url::parse(raw).map_err(|_| DownloadError::InvalidUrl)?;
     if url.scheme() != "https"
-        || url.host_str() != Some("api.screenscraper.fr")
+        || !url.host_str().is_some_and(trusted_host)
         || url.port_or_known_default() != Some(443)
         || !url.username().is_empty()
         || url.password().is_some()
@@ -44,28 +66,33 @@ fn valid_header(format: MediaFormat, header: &[u8]) -> bool {
 }
 
 pub async fn fetch(raw_url: &str, video: bool) -> Result<Vec<u8>, DownloadError> {
-    fetch_logged(raw_url, video, &crate::api_log::ApiLog::default()).await
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| DownloadError::Transport)?;
+    fetch_logged(&client, raw_url, video, &crate::api_log::ApiLog::default()).await
 }
 
+/// `client` must refuse redirects. The provider client is reused so media shares its
+/// connection pool and connect timeout.
 pub(crate) async fn fetch_logged(
+    client: &reqwest::Client,
     raw_url: &str,
     video: bool,
     log: &crate::api_log::ApiLog,
 ) -> Result<Vec<u8>, DownloadError> {
-    let url = approved_url(raw_url)?;
+    let url = approved_url(raw_url)
+        .inspect_err(|_| log.error("Media URL rejected: not HTTPS on a screenscraper.fr host."))?;
     let limit = if video {
         128 * 1024 * 1024
     } else {
         16 * 1024 * 1024
     };
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|_| DownloadError::Transport)?;
     let start = log.request(if video { "Video" } else { "Artwork" }, 1);
     let mut response = client
         .get(url)
+        .timeout(Duration::from_secs(120))
         .send()
         .await
         .map_err(|_| DownloadError::Transport)?;
@@ -286,8 +313,21 @@ mod tests {
     #[test]
     fn rejects_untrusted_origins() {
         assert!(approved_url("https://api.screenscraper.fr/api2/mediaJeu.php").is_ok());
+        assert!(
+            approved_url("https://neoclone.screenscraper.fr/api2/mediaJeu.php?media=ss").is_ok()
+        );
+        assert!(approved_url("https://www.screenscraper.fr/medias/1/2/ss.png").is_ok());
+        assert_eq!(
+            approved_url("#screenscraperserveur#api2/mediaJeu.php?media=ss")
+                .unwrap()
+                .as_str(),
+            "https://www.screenscraper.fr/api2/mediaJeu.php?media=ss"
+        );
         assert!(approved_url("http://api.screenscraper.fr/").is_err());
         assert!(approved_url("https://api.screenscraper.fr.example.org/").is_err());
+        assert!(approved_url("https://evilscreenscraper.fr/").is_err());
+        assert!(approved_url("https://www.screenscraper.fr:8443/").is_err());
+        assert!(approved_url("https://user@www.screenscraper.fr/").is_err());
         assert!(approved_url("https://127.0.0.1/").is_err());
     }
     #[test]

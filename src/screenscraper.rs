@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, sleep, sleep_until};
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Credentials {
     pub developer_id: String,
     pub developer_password: String,
@@ -93,7 +93,7 @@ fn classify_status(status: u16) -> Result<(), ApiError> {
 
 pub struct Client {
     pub(crate) log: ApiLog,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
     next: tokio::sync::Mutex<Instant>,
     remaining: AtomicU64,
 }

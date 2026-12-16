@@ -30,7 +30,24 @@ fn parse(xml: &str) -> io::Result<Document<'_>> {
     Ok(doc)
 }
 
-fn games<'a>(doc: &'a Document<'a>) -> io::Result<BTreeMap<String, Node<'a, 'a>>> {
+/// Resolve an existing `<path>` to the key used for ROMs in this system folder.
+/// Other tools such as Skyscraper write absolute paths like
+/// `/userdata/roms/gba/game.zip`. Those resolve through their `/roms/<folder>/` part.
+fn key(path: &str, folder: Option<&str>) -> Option<String> {
+    if let Ok(key) = relative(path) {
+        return Some(key);
+    }
+    let folder = folder?;
+    let normalized = path.replace('\\', "/");
+    let marker = format!("/roms/{folder}/");
+    let start = normalized.find(&marker)? + marker.len();
+    relative(&normalized[start..]).ok()
+}
+
+/// Map resolvable game paths to their nodes. Entries that cannot be resolved,
+/// or that have several paths, stay in the document untouched. When a path is
+/// listed twice, only the first entry is managed.
+fn games<'a>(doc: &'a Document<'a>, folder: Option<&str>) -> BTreeMap<String, Node<'a, 'a>> {
     let mut map = BTreeMap::new();
     for node in doc
         .root_element()
@@ -40,22 +57,26 @@ fn games<'a>(doc: &'a Document<'a>) -> io::Result<BTreeMap<String, Node<'a, 'a>>
         let mut paths = node
             .children()
             .filter(|n| n.tag_name().namespace().is_none() && n.has_tag_name("path"));
-        let path = paths
-            .next()
-            .and_then(|n| n.text())
-            .ok_or_else(|| io::Error::other("Game without path"))?;
-        if paths.next().is_some() || map.insert(relative(path)?, node).is_some() {
-            return Err(io::Error::other("Ambiguous game path"));
+        let (Some(path), None) = (paths.next().and_then(|n| n.text()), paths.next()) else {
+            continue;
+        };
+        if let Some(key) = key(path.trim(), folder) {
+            map.entry(key).or_insert(node);
         }
     }
-    Ok(map)
+    map
 }
 
 pub type Index = HashMap<String, HashMap<String, String>>;
 
 pub fn index(xml: &str) -> io::Result<Index> {
+    index_in(xml, None)
+}
+
+/// Like [`index`], also resolving absolute paths that pass through `/roms/<folder>/`.
+pub fn index_in(xml: &str, folder: Option<&str>) -> io::Result<Index> {
     let doc = parse(xml)?;
-    Ok(games(&doc)?
+    Ok(games(&doc, folder)
         .into_iter()
         .map(|(key, n)| {
             let fields = n
@@ -69,20 +90,21 @@ pub fn index(xml: &str) -> io::Result<Index> {
 }
 
 pub fn merge(original: &str, entries: &[GameEntry], replace: bool) -> io::Result<String> {
-    merge_with(original, entries, |_, _| replace)
+    merge_with(original, None, entries, |_, _| replace)
 }
 pub(crate) fn merge_with(
     original: &str,
+    folder: Option<&str>,
     entries: &[GameEntry],
     replace: impl Fn(&str, &str) -> bool,
 ) -> io::Result<String> {
     let doc = parse(original)?;
-    let existing = games(&doc)?;
+    let existing = games(&doc, folder);
     let additions = render(entries)?;
     let updates = parse(&additions)?;
     let mut edits = Vec::new();
     let mut append = String::new();
-    for (path, new) in games(&updates)? {
+    for (path, new) in games(&updates, None) {
         let Some(old) = existing.get(&path) else {
             append.push_str(&additions[new.range()]);
             append.push('\n');
@@ -163,10 +185,17 @@ pub fn read(dir: &Path) -> io::Result<Option<String>> {
     Ok(Some(xml))
 }
 
-fn stage(dir: &Path, xml: &str) -> io::Result<tempfile::NamedTempFile> {
+/// Backups are `gamelist-*.bak`. A staged new document is `.gamelist-staging-*.tmp`,
+/// so a leftover from an interrupted write is never mistaken for a backup.
+fn stage(dir: &Path, xml: &str, backup: bool) -> io::Result<tempfile::NamedTempFile> {
+    let (prefix, suffix) = if backup {
+        ("gamelist-", ".bak")
+    } else {
+        (".gamelist-staging-", ".tmp")
+    };
     let mut temp = tempfile::Builder::new()
-        .prefix("gamelist-")
-        .suffix(".bak")
+        .prefix(prefix)
+        .suffix(suffix)
         .tempfile_in(dir)?;
     temp.write_all(xml.as_bytes())?;
     temp.as_file().sync_all()?;
@@ -196,7 +225,7 @@ pub fn commit(dir: &Path, before: Option<&str>, after: &str) -> io::Result<Optio
     };
     lock.try_lock()
         .map_err(|_| io::Error::other("Another export is in progress"))?;
-    let temp = stage(dir, after)?;
+    let temp = stage(dir, after, false)?;
     if let Some(old) = before {
         let contents =
             read(dir)?.ok_or_else(|| io::Error::other("Gamelist disappeared. Scan again."))?;
@@ -206,7 +235,7 @@ pub fn commit(dir: &Path, before: Option<&str>, after: &str) -> io::Result<Optio
         if old == after {
             return Ok(None);
         }
-        let (_, backup) = stage(dir, old)?.keep().map_err(|e| e.error)?;
+        let (_, backup) = stage(dir, old, true)?.keep().map_err(|e| e.error)?;
         temp.persist(&target).map_err(|e| e.error)?;
         Ok(Some(backup))
     } else {
