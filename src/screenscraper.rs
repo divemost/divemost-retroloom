@@ -1,4 +1,4 @@
-use crate::roms::Fingerprint;
+use crate::{api_log::ApiLog, roms::Fingerprint};
 use serde_json::Value;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -58,7 +58,7 @@ pub enum ApiError {
     Authentication,
     RateLimited,
     Http(u16),
-    InvalidResponse,
+    InvalidResponse(&'static str),
     NotFound,
     UnsupportedSystem,
     Ambiguous,
@@ -73,7 +73,7 @@ impl std::fmt::Display for ApiError {
             Self::Authentication => "ScreenScraper rejected the credentials.",
             Self::RateLimited => "Quota or request limit reached. Try later.",
             Self::Http(code) => return write!(f, "ScreenScraper returned HTTP {code}"),
-            Self::InvalidResponse => "Unexpected ScreenScraper response.",
+            Self::InvalidResponse(reason) => reason,
             Self::NotFound => "No matching game.",
             Self::UnsupportedSystem => "Unsupported system.",
             Self::Ambiguous => "More than one provider match.",
@@ -92,6 +92,7 @@ fn classify_status(status: u16) -> Result<(), ApiError> {
 }
 
 pub struct Client {
+    pub(crate) log: ApiLog,
     http: reqwest::Client,
     next: tokio::sync::Mutex<Instant>,
     remaining: AtomicU64,
@@ -103,6 +104,9 @@ fn number(v: &Value) -> Option<u64> {
 
 impl Client {
     pub fn new() -> Result<Self, ApiError> {
+        Self::with_log(ApiLog::default())
+    }
+    pub fn with_log(log: ApiLog) -> Result<Self, ApiError> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(30))
@@ -110,6 +114,7 @@ impl Client {
             .build()
             .map_err(|_| ApiError::Transport)?;
         Ok(Self {
+            log,
             http,
             next: tokio::sync::Mutex::new(Instant::now()),
             remaining: AtomicU64::new(u64::MAX),
@@ -124,6 +129,7 @@ impl Client {
             )
             && limit > 0
         {
+            self.log.quota(used, limit);
             self.remaining
                 .fetch_min(limit.saturating_sub(used), Ordering::Relaxed);
         }
@@ -135,7 +141,11 @@ impl Client {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
                 left.checked_sub(1)
             })
-            .map_err(|_| ApiError::RateLimited)?;
+            .map_err(|_| {
+                self.log
+                    .error("Daily quota exhausted. Request stopped locally.");
+                ApiError::RateLimited
+            })?;
         sleep_until(*next).await;
         *next = Instant::now() + Duration::from_secs(1);
         Ok(())
@@ -144,7 +154,7 @@ impl Client {
     async fn request(
         &self,
         c: &Credentials,
-        endpoint: &str,
+        endpoint: &'static str,
         fields: &[(&str, &str)],
     ) -> Result<Value, ApiError> {
         c.validate()?;
@@ -160,12 +170,30 @@ impl Client {
                 ("output", "json"),
             ])
             .query(fields);
-        self.exchange(request).await
+        let label = match endpoint {
+            "ssuserInfos" => "ssuserInfos.php  ·  Account",
+            _ if fields.iter().any(|(key, _)| *key == "crc") => "jeuInfos.php  ·  Hash lookup",
+            _ => "jeuInfos.php  ·  Filename only",
+        };
+        self.exchange(request, label).await
     }
-    async fn exchange(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
+    async fn exchange(
+        &self,
+        request: reqwest::RequestBuilder,
+        label: &'static str,
+    ) -> Result<Value, ApiError> {
         for attempt in 0..3 {
             self.reserve().await?;
+            let start = self.log.request(label, attempt + 1);
             let sent = request.try_clone().ok_or(ApiError::Transport)?.send().await;
+            match &sent {
+                Ok(response) => self.log.response(response, start),
+                Err(e) if e.is_timeout() => self.log.error("Request timed out."),
+                Err(e) if e.is_connect() => self.log.error("Could not connect to ScreenScraper."),
+                Err(_) => self
+                    .log
+                    .error("Request failed before receiving a response."),
+            }
             if attempt < 2
                 && sent.as_ref().map_or_else(
                     |e| e.is_timeout() || e.is_connect(),
@@ -173,6 +201,11 @@ impl Client {
                 )
             {
                 drop(sent);
+                self.log.warning(if attempt == 0 {
+                    "Retrying in 1 second."
+                } else {
+                    "Retrying in 2 seconds."
+                });
                 sleep(Duration::from_secs(1 << attempt)).await;
                 continue;
             }
@@ -181,11 +214,20 @@ impl Client {
             let mut bytes = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(|_| ApiError::Transport)? {
                 if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-                    return Err(ApiError::InvalidResponse);
+                    return Err(ApiError::InvalidResponse(
+                        "Response exceeds the 4 MiB limit.",
+                    ));
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            let data = serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidResponse)?;
+            self.log.received(bytes.len(), start);
+            let data = serde_json::from_slice(&bytes).map_err(|_| {
+                ApiError::InvalidResponse(if bytes.is_empty() {
+                    "ScreenScraper returned an empty body."
+                } else {
+                    "ScreenScraper returned invalid JSON."
+                })
+            })?;
             self.update_quota(&data);
             return Ok(data);
         }
@@ -193,11 +235,22 @@ impl Client {
     }
 
     pub async fn authenticate(&self, c: &Credentials) -> Result<(), ApiError> {
+        let result = self.check_account(c).await;
+        match &result {
+            Ok(()) => self.log.note("Account verified."),
+            Err(e) => self.log.failure(e),
+        }
+        result
+    }
+    async fn check_account(&self, c: &Credentials) -> Result<(), ApiError> {
         let data = self.request(c, "ssuserInfos", &[]).await?;
         if data
             .pointer("/response/ssuser/id")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.eq_ignore_ascii_case(&c.username))
+            .ok_or(ApiError::InvalidResponse(
+                "Missing account ID in response.ssuser.",
+            ))?
+            .eq_ignore_ascii_case(&c.username)
         {
             Ok(())
         } else {
@@ -244,14 +297,34 @@ impl Client {
                 ("sha1", &hash.sha1),
             ]);
         }
-        let mut data = self.request(c, "jeuInfos", &fields).await?;
+        let data = self.request(c, "jeuInfos", &fields).await?;
+        Self::extract_game(data)
+    }
+
+    fn extract_game(mut data: Value) -> Result<Value, ApiError> {
+        if data
+            .get("erreur")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(ApiError::InvalidResponse(
+                "ScreenScraper returned an API error in JSON.",
+            ));
+        }
         let game = data
             .pointer_mut("/response/jeu")
-            .ok_or(ApiError::InvalidResponse)?;
+            .ok_or(ApiError::InvalidResponse(
+                "Missing response.jeu in game lookup.",
+            ))?;
+        if game.as_array().is_some_and(Vec::is_empty) {
+            return Err(ApiError::NotFound);
+        }
         if game.is_array() || game.is_object() {
             Ok(game.take())
         } else {
-            Err(ApiError::InvalidResponse)
+            Err(ApiError::InvalidResponse(
+                "Expected an object or list in response.jeu.",
+            ))
         }
     }
 }
@@ -307,6 +380,56 @@ mod transport {
         net::TcpListener,
     };
 
+    #[test]
+    fn distinguishes_no_match_from_malformed_and_api_errors() {
+        use serde_json::json;
+        assert_eq!(
+            Client::extract_game(json!({"response":{"jeu":[]}})),
+            Err(ApiError::NotFound)
+        );
+        for body in [
+            json!({"erreur":"private"}),
+            json!({"response":{}}),
+            json!({"response":{"jeu":"private"}}),
+        ] {
+            let error = Client::extract_game(body).unwrap_err();
+            assert!(matches!(error, ApiError::InvalidResponse(_)));
+            assert!(!error.to_string().contains("private"));
+        }
+    }
+
+    #[tokio::test]
+    async fn log_classifies_invalid_response_without_echoing_secrets() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut input = [0; 1024];
+            assert!(socket.read(&mut input).unwrap() > 0);
+            write!(socket,"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html; private-header\r\n\r\n<html>private-body</html>").unwrap();
+        });
+        let log = ApiLog::default();
+        let client = Client::with_log(log.clone()).unwrap();
+        let request = client
+            .http
+            .get(format!("http://{addr}/private-path?sspassword=private-key"));
+        let error = client.exchange(request, "jeuInfos.php").await.unwrap_err();
+        log.failure(&error);
+        server.join().unwrap();
+        let entries = log.snapshot();
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.text.contains("HTTP 200") && e.text.contains("HTML"))
+        );
+        assert!(entries.iter().any(|e| e.text.contains("invalid JSON")));
+        assert!(
+            entries
+                .iter()
+                .all(|e| !e.text.contains("private") && !e.text.contains("http://"))
+        );
+    }
+
     #[tokio::test]
     async fn transient_failure_retries_but_redirects_stop() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -332,11 +455,27 @@ mod transport {
         let client = Client::new().unwrap();
         let request = || client.http.get(format!("http://{addr}/fixture"));
         let start = Instant::now();
-        let game = client.exchange(request()).await.unwrap();
+        let game = client.exchange(request(), "fixture").await.unwrap();
         assert_eq!(game.pointer("/response/jeu/id").unwrap(), "99");
         assert!(start.elapsed() >= Duration::from_secs(1));
-        assert_eq!(client.exchange(request()).await, Err(ApiError::Http(302)));
-        assert_eq!(client.exchange(request()).await, Err(ApiError::RateLimited));
+        assert_eq!(
+            client.exchange(request(), "fixture").await,
+            Err(ApiError::Http(302))
+        );
+        assert_eq!(
+            client.exchange(request(), "fixture").await,
+            Err(ApiError::RateLimited)
+        );
         server.join().unwrap();
+        let entries = client.log.snapshot();
+        for marker in [
+            "HTTP 503",
+            "Retrying",
+            "Attempt 2",
+            "HTTP 302",
+            "quota exhausted",
+        ] {
+            assert!(entries.iter().any(|e| e.text.contains(marker)), "{marker}");
+        }
     }
 }

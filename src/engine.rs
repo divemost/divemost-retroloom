@@ -36,13 +36,21 @@ impl Provider for ScreenScraper<'_> {
     }
     async fn media(&self, url: &str, video: bool) -> Result<Vec<u8>, ApiError> {
         self.0.reserve().await?;
-        media::fetch(url, video).await.map_err(|e| match e {
-            media::DownloadError::Http(429..=431) => ApiError::RateLimited,
-            media::DownloadError::Http(401 | 403) => ApiError::Authentication,
-            media::DownloadError::Http(n) => ApiError::Http(n),
-            media::DownloadError::Transport => ApiError::Transport,
-            _ => ApiError::InvalidResponse,
-        })
+        media::fetch_logged(url, video, &self.0.log)
+            .await
+            .map_err(|e| match e {
+                media::DownloadError::Http(429..=431) => ApiError::RateLimited,
+                media::DownloadError::Http(401 | 403) => ApiError::Authentication,
+                media::DownloadError::Http(n) => ApiError::Http(n),
+                media::DownloadError::Transport => ApiError::Transport,
+                media::DownloadError::InvalidUrl => {
+                    ApiError::InvalidResponse("Media URL rejected by HTTPS or host policy.")
+                }
+                media::DownloadError::TooLarge => {
+                    ApiError::InvalidResponse("Media exceeds the download size limit.")
+                }
+                _ => ApiError::InvalidResponse("Invalid media response."),
+            })
     }
 }
 
@@ -89,6 +97,7 @@ impl Default for Options {
 
 #[derive(Default)]
 pub struct Control {
+    pub log: crate::api_log::ApiLog,
     pub stop: AtomicBool,
     pub paused: AtomicBool,
 }
@@ -275,12 +284,19 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                 && candidate.member.is_some()
                 && candidates.len() == 1
             {
+                ctl.log.note("No member match. Trying the archive hash.");
                 result = self
                     .provider
                     .game(&rom.system, outer, Some(&container))
                     .await;
             }
-            if matches!(result, Err(ApiError::NotFound)) && opt.filename_fallback {
+            if matches!(result, Err(ApiError::NotFound)) {
+                if !opt.filename_fallback {
+                    ctl.log
+                        .warning("No hash match. Filename fallback is off in Settings.");
+                    return Err(ApiError::NotFound);
+                }
+                ctl.log.note("No hash match. Trying the filename.");
                 return self
                     .provider
                     .game(&rom.system, name, None)
@@ -305,17 +321,21 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                 return Err(ApiError::NotFound.into());
             }
             if games.len() > 100 {
-                return Err(ApiError::InvalidResponse.into());
+                return Err(ApiError::InvalidResponse("More than 100 game matches.").into());
             }
             let mut labels = Vec::new();
             for game in games {
                 let id = game["id"]
                     .as_u64()
                     .or_else(|| game["id"].as_str()?.parse().ok())
-                    .ok_or(ApiError::InvalidResponse)?;
+                    .ok_or(ApiError::InvalidResponse(
+                        "Match is missing a numeric game ID.",
+                    ))?;
                 let name = metadata::normalize(game, &opt.language, &regions)
                     .name
-                    .ok_or(ApiError::InvalidResponse)?;
+                    .ok_or(ApiError::InvalidResponse(
+                        "No game title for the preferred or fallback regions.",
+                    ))?;
                 labels.push(format!("{name} (#{id})"));
             }
             let Some(i) = labels
@@ -337,7 +357,17 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             .metadata
             .name
             .clone()
-            .ok_or(ApiError::InvalidResponse)?;
+            .ok_or(ApiError::InvalidResponse(
+                "No game title for the preferred or fallback regions.",
+            ))?;
+        ctl.log.note(if by_name {
+            "Matched by filename. Verify the title before saving."
+        } else {
+            "Game metadata accepted after hash lookup."
+        });
+        if opt.preview {
+            ctl.log.note("Preview only. Media downloads skipped.");
+        }
         if opt.media_only {
             entry.metadata = Default::default()
         }
@@ -365,6 +395,7 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                 continue;
             }
             (self.send)(status(format!("Downloading {}…", kind.tag())));
+            ctl.log.media(kind);
             let video = kind == MediaKind::Video;
             let bytes = ctl
                 .interruptible(self.provider.media(&url, video))
@@ -372,6 +403,13 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                 .ok_or_else(|| Problem::Error("Cancelled".into()))??;
             *kind.slot(&mut entry) =
                 Some(media::store(dir, &bytes, video, &ctl.stop).map_err(|e| {
+                    ctl.log.error(match e {
+                        media::DownloadError::InvalidMedia => {
+                            "Downloaded media failed format validation."
+                        }
+                        media::DownloadError::TooLarge => "Downloaded media exceeds size limits.",
+                        _ => "Could not store downloaded media.",
+                    });
                     Problem::Error(format!("{} storage or format error ({e:?})", kind.tag()))
                 })?);
         }
@@ -402,6 +440,7 @@ pub async fn run(
         groups.entry(dir).or_insert_with(Vec::new).push((rom, key));
     }
     let mut summary = Summary::default();
+    let mut index_in_batch = 0;
     for (dir, items) in groups {
         let before = gamelist::read(&dir)?;
         let xml = before.as_deref().unwrap_or("<gameList>\n</gameList>\n");
@@ -412,6 +451,12 @@ pub async fn run(
             if control.stopped() {
                 break;
             }
+            index_in_batch += 1;
+            control.log.game(
+                index_in_batch,
+                roms.len(),
+                crate::screenscraper::system_id(&rom.system),
+            );
             let existing = index.get(&key);
             let done = existing.is_some_and(|fields| {
                 let metadata_complete = settings.media_only
@@ -429,6 +474,7 @@ pub async fn run(
                 || (settings.policy == Policy::Fill && done)
                 || (settings.media_only && existing.is_none())
             {
+                control.log.note("Skipped by library policy.");
                 summary.skipped += 1;
                 (batch.send)(Event::Progress(
                     rom.path.clone(),
@@ -442,21 +488,29 @@ pub async fn run(
             }
             match result {
                 Ok(entry) => {
+                    control.log.note("Game prepared.");
                     entries.push(entry);
                     summary.prepared += 1;
                 }
                 Err(Problem::Matches(names)) => {
                     summary.skipped += 1;
+                    control
+                        .log
+                        .warning("Multiple matches. Choose a game in Game details.");
                     (batch.send)(Event::Matches(rom.path.clone(), names));
                 }
                 Err(Problem::Choose(names)) => {
                     summary.skipped += 1;
+                    control
+                        .log
+                        .warning("Choose an archive member in Game details.");
                     (batch.send)(Event::Choose(rom.path.clone(), names));
                 }
                 Err(error) => {
                     summary.failed += 1;
                     let message = match error {
                         Problem::Provider(e) => {
+                            control.log.failure(&e);
                             summary.blocked = matches!(
                                 e,
                                 ApiError::RateLimited
@@ -465,7 +519,12 @@ pub async fn run(
                             );
                             e.to_string()
                         }
-                        Problem::Error(text) => text,
+                        Problem::Error(text) => {
+                            control
+                                .log
+                                .error("Local processing failed. See Game details.");
+                            text
+                        }
                         Problem::Choose(_) | Problem::Matches(_) => unreachable!(),
                     };
                     (batch.send)(Event::Failed(rom.path.clone(), message));

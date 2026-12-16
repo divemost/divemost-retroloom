@@ -233,3 +233,38 @@ async fn repair_broken_reference_without_changing_title() {
         1
     );
 }
+
+#[tokio::test]
+async fn session_log_explains_fallback_without_library_or_provider_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("gba");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("unknown.gba"), b"abc").unwrap();
+    let games = roms::scan(dir.path()).unwrap();
+    let ctl = Control::default();
+    for enabled in [false, true] {
+        ctl.log.clear();
+        let options = Options {
+            filename_fallback: enabled,
+            ..Default::default()
+        };
+        let result = run(dir.path(), &games, &Mock, &options, &ctl, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(result.prepared, usize::from(enabled));
+        let entries = ctl.log.snapshot();
+        assert_eq!(
+            entries.iter().any(|e| e.text.contains("fallback is off")),
+            !enabled
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .any(|e| e.text.contains("Matched by filename")),
+            enabled
+        );
+        assert!(entries.iter().all(|e| !e.text.contains("unknown.gba")
+            && !e.text.contains("Orbital")
+            && !e.text.contains("mock:")));
+    }
+}

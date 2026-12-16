@@ -1,3 +1,4 @@
+pub mod api_log;
 pub mod archives;
 pub mod engine;
 pub mod export;

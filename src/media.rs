@@ -44,6 +44,14 @@ fn valid_header(format: MediaFormat, header: &[u8]) -> bool {
 }
 
 pub async fn fetch(raw_url: &str, video: bool) -> Result<Vec<u8>, DownloadError> {
+    fetch_logged(raw_url, video, &crate::api_log::ApiLog::default()).await
+}
+
+pub(crate) async fn fetch_logged(
+    raw_url: &str,
+    video: bool,
+    log: &crate::api_log::ApiLog,
+) -> Result<Vec<u8>, DownloadError> {
     let url = approved_url(raw_url)?;
     let limit = if video {
         128 * 1024 * 1024
@@ -55,11 +63,13 @@ pub async fn fetch(raw_url: &str, video: bool) -> Result<Vec<u8>, DownloadError>
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|_| DownloadError::Transport)?;
+    let start = log.request(if video { "Video" } else { "Artwork" }, 1);
     let mut response = client
         .get(url)
         .send()
         .await
         .map_err(|_| DownloadError::Transport)?;
+    log.response(&response, start);
     if response.status() != reqwest::StatusCode::OK {
         return Err(DownloadError::Http(response.status().as_u16()));
     }
@@ -77,6 +87,7 @@ pub async fn fetch(raw_url: &str, video: bool) -> Result<Vec<u8>, DownloadError>
         }
         bytes.extend_from_slice(&chunk);
     }
+    log.received(bytes.len(), start);
     Ok(bytes)
 }
 

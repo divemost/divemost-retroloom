@@ -15,3 +15,10 @@
 - [x] Build and run the Windows per-user installer and uninstaller on GitHub Actions.
 - [ ] Verify native credential vaults, Windows interactive launch and upgrade, accessibility and display scaling on real desktops.
 - [ ] Confirm all CI jobs on the candidate commit before release.
+
+## Alpha 2 diagnostics
+
+- [x] Record bounded, credential-free diagnostics for account checks, lookups, quota, retries and media. Distinguish invalid responses, missing titles and media policy failures.
+- [x] Exercise malformed responses, log privacy and opt-in filename fallback offline.
+- [ ] Add the live API log, copying and filtering. Review library and settings layouts.
+- [ ] Verify the Windows artifact and reproduce the reported failure with an authorized account.
