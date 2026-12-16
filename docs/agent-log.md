@@ -21,9 +21,19 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Hashing now overlaps lookups and archives are read once (see "Optimisation pass"); nobody has timed it on a real SMB share yet. Media downloads still wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **UI review (partly done).** The owner supplied two dark-theme Windows screenshots after scraping. See the design discussion below. A light theme check, mid-scrape view, keyboard and small-window checks are still open. `docs/library.png` predates the refresh.
-9. **DESIGN.md.** There is none. The owner's global instructions ask to offer documenting the existing design system with Impeccable (`/impeccable document`).
-10. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, external video player and OS safe removal. The historical screenshot predates the new views. See DESIGN.md.
+9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
+10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
+
+---
+
+## 2026-12-16 · Codex · List and gallery, full game details and cover repair
+
+The owner approved both concepts and requested descriptions and a complete metadata view. Committed the catalogue and cover operations in f705d43, then the native views, metadata refresh and tests in 3354932. The alpha.3 packaging commit includes this log, DESIGN.md, docs and the offline gallery.
+
+- src/browser.rs, shell.rs, theme.rs and icons.rs implement the shared library controls, list and gallery. src/artwork.rs checks covers off-thread and caches decoded thumbnails. src/inspector.rs shows descriptions, media and the complete saved record. Local and online cover repair are separate from metadata refresh.
+- src/metadata.rs, export.rs and engine.rs use a fixed list of extended fields and preserve unrelated data on targeted writes. The API log explains skips. Extended tags, the media player and OS eject workflow still need device checks.
+- Verified on Linux with cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings and cargo test --locked --all-targets (66 passed). cargo audit found no vulnerabilities and six existing unmaintained warnings. Checked the native list, gallery, missing-cover prompt, selection, review, description, narrow layout and both themes with synthetic data. Checked the sample ZIP with unzip -t. No live credentials or physical card used.
 
 ---
 

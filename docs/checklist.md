@@ -23,3 +23,12 @@
 - [x] Add the live API log, copying and filtering. Check the library and settings on the Linux desktop with the four synthetic entries.
 - [x] Prevent concurrent clients per user profile. Verify with a child process and a repeated Linux desktop launch.
 - [ ] Reproduce the reported lookup failure with an authorized account on Windows.
+
+## Alpha 3 library and game details
+
+- [x] Share filters, selections and detail views across the list and gallery. Test Shift selection under a filter.
+- [x] Check the native desktop in dark and light modes, including a narrow window and a missing cover.
+- [x] Show descriptions, extended catalogue fields and additional local gamelist fields offline. Exercise metadata-only updates of marked entries with a mocked provider.
+- [x] Separate last scrape from artwork status. Verify local and online cover-only repairs with synthetic data.
+- [ ] Verify extended catalogue fields against an authorized response, then check whether KNULLI retains custom tags after saving.
+- [ ] Check Windows title bar, high DPI, keyboard navigation, mid-scrape controls, MP4 playback and safe removal using a test card.

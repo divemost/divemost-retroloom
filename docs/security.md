@@ -28,3 +28,9 @@ An OS file lock on an empty instance.lock in the application profile prevents du
 The initial ZIP 2.6.1 lockfile failed RustSec auditing with six vulnerabilities. Updated to 9.9.0. No advisory is suppressed. Track the six unmaintained warnings covering zbus_names, zvariant and zvariant_derive in the desktop dependency graph. Run cargo audit with a fresh advisory database before packaging.
 
 Regression coverage includes corrupt archives, traversal and encryption flags, inflated size claims, ambiguous members and provider responses, duplicate media, symlinks, DTD rejection, interrupted or concurrent exports, retries, quotas and redirect refusal. The blank MP4 fixture is a synthetic black frame sequence generated with FFmpeg using the lavfi color source. Never attach real ROMs, account records, raw API results or identifying library logs to tests.
+
+## Library inspector
+
+The catalogue exports a fixed set of descriptive fields and matched ROM identifiers. It never flattens arbitrary provider data into the gamelist. Review game can show local paths, checksums and other fields already on the card. Check screenshots and XML previews for private data before sharing them.
+
+Artwork checks run on a worker with bounded queues and a limited texture cache. Local cover import uses the same validation, collision handling and XML backup path as a downloaded cover. Playback opens only a checked, in-system MP4 through the OS on explicit request. Eject closes the library and hands off to the OS for final removal.
