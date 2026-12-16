@@ -21,9 +21,19 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Hashing now overlaps lookups and archives are read once (see "Optimisation pass"); nobody has timed it on a real SMB share yet. Media downloads still wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, external video player and OS safe removal. The historical screenshot predates the new views. See DESIGN.md.
+8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
+
+---
+
+## 2026-12-16 · Codex · Embedded MP4 previews and resizable details
+
+Committed the player and UI in 5a373b0. This alpha.4 packaging commit updates the sample archive, installer, notices and documentation. No change to the provider, scraping policies or gamelist export.
+
+- src/player.rs and src/player/decode.rs play a checked local H.264 MP4 with optional AAC audio, seeking, replay, pause and mute. Decoding runs off-thread. The explicit external fallback validates the file again.
+- src/inspector.rs, shell.rs, main.rs and browser.rs add width and height handles, a matching hide and reopen control, animated refresh and hover feedback. Preview changes now explains dry-run behavior before lookup. Removed the eject shortcut.
+- Verified on Linux with cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings, cargo test --locked --all-targets (70 passed) and cargo build --locked. cargo audit found only six existing unmaintained warnings. Native desktop checks covered inline video, pause, seek, mute, resizing both ways, reopening, preview cancellation, rescan animation and hover feedback. Used synthetic clips. The cloud desktop has no physical audio hardware. AAC sample decoding was verified in tests. No live credentials used.
 
 ---
 

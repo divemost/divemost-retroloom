@@ -31,4 +31,11 @@
 - [x] Show descriptions, extended catalogue fields and additional local gamelist fields offline. Exercise metadata-only updates of marked entries with a mocked provider.
 - [x] Separate last scrape from artwork status. Verify local and online cover-only repairs with synthetic data.
 - [ ] Verify extended catalogue fields against an authorized response, then check whether KNULLI retains custom tags after saving.
-- [ ] Check Windows title bar, high DPI, keyboard navigation, mid-scrape controls, MP4 playback and safe removal using a test card.
+- [ ] Check Windows title bar, high DPI, keyboard navigation, mid-scrape controls, and playback on a Windows desktop.
+
+## Alpha 4 playback and library controls
+
+- [x] Play a local H.264/AAC MP4 inline and test pause, mute, seeking, replay and teardown. Check invalid clips and containment.
+- [x] Verify both resize directions, the right-edge reopen tab, toolbar hover, refresh animation and preview explanation on Linux. Remove the eject shortcut.
+- [x] Include an original clip in the gallery ZIP and a short test pattern in the decoder tests.
+- [ ] Verify sound on physical speakers, Windows display scaling and playback of real ScreenScraper MP4s.

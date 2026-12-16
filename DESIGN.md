@@ -4,11 +4,12 @@ The list and gallery are two views of one library. Preserve the active system, s
 
 ## Layout
 
-- Keep the library picker, rescan, account status and settings in the top bar. Windows integrates the window controls. Linux and macOS retain native decorations.
-- Use the left rail for library scopes and system counts. Keep **Eject card** separate at the bottom.
+- Keep the library picker, rescan, account status and settings in the top bar. Highlight the folder and rescan controls on hover. Rotate the refresh icon during scans and scrapes. Windows integrates the window controls. Linux and macOS retain native decorations.
+- Use the left rail for library scopes and system counts.
 - Put the title, count, preview and primary scrape action above search, filter and the list/gallery switch. At narrow widths shorten button labels and retain tooltips.
 - List rows are 66 points tall. Show the title over the filename, then the system, last scrape outcome and cover availability. Gallery tiles fit the whole cover with a title and system below. Missing artwork uses a cartridge outline.
-- Keep the inspector on the right, with a large media preview, tabs, game name, system and year, then a readable description and key facts. Keep **Review game** reachable while the content scrolls. Use the full record for long descriptions, media paths and extra metadata.
+- Keep the inspector on the right, with a large media preview, tabs, game name, system and year, then a readable description and key facts. Keep **Review game** reachable while the content scrolls. Use the full record for long descriptions, media paths and extra metadata. Expose horizontal resizing at the left edge and vertical media resizing below the preview. Keep the **Show game details** tab on the right when hidden.
+- Keep MP4 playback within the Video tab. Show elapsed time and transport controls under the picture. Stop when leaving the game or hiding its video. Explain preview scope, API quota and the absence of writes before starting a preview.
 - Report progress in the footer. The API log expands upward. Errors and missing files use text and icons as well as color.
 
 ## Visual language
