@@ -24,6 +24,24 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
+11. **Fill skips marked games with missing media** (review finding, awaiting the owner's decision). `engine::skip` treats a ScreenScraper marker as done, so Fill never repairs a selected media reference whose file is gone, although the README says Fill repairs missing references. Workarounds: Media only + Fill, or cover repair. A candidate fix (look up when a selected media file is missing, marker or not) is in `git stash` on the owner's machine. The owner asked for it to be undone, so don't reapply it unasked.
+12. **Smaller review findings.** These are not fixed.
+    - `metadata::string` drops any value containing `://`, which removes a whole synopsis that mentions a URL. That game's description stays empty and unmarked games are queried again on every Fill. Consider applying the filter to catalogue fields only, or stripping URLs instead.
+    - `open_external` passes the MP4 path to `explorer.exe` unquoted. Explorer splits its own arguments at commas, so a filename with a comma may open the wrong thing.
+    - `player::decode` skips audio packets that fail to decode without leaving a gap, so audio drifts ahead of the video on damaged clips.
+    - `engine::import_cover` stores the image before `gamelist::commit`, so a failed commit ("Gamelist changed") leaves an unreferenced file.
+    - The "Needs attention" scope and `last_run` match status strings (`"Select "`, `"unavailable ("`, `"Skipped"`). Changing an engine message silently changes these scopes; a typed status would be sturdier.
+
+---
+
+## 2026-12-16 · Claude · Code review after Codex's UI rework
+
+No code change. Reviewed the whole tree, with most attention on what changed since `1bb7de1`: `player/` (H.264/AAC parsing, decoding, audio output), `artwork.rs`, `inspector.rs` (cover import, external open, metadata refresh), `browser.rs`, the `engine.rs` cover repair and metadata refresh options, `metadata.rs` catalogue fields, and the CI wrapper.
+- The decoder bounds frames, packets, bytes, duration and audio. NAL lengths are checked, and decoded pictures are re-checked against the size cap.
+- Media and video paths go through `contained`/`location` before reading, and writes still use the locked, compare-before-replace `gamelist::commit`.
+- Batch actions disable themselves when all ticked games are hidden.
+
+Findings are Open items 11 and 12. Item 11 (marked games with missing media) is the only one that affects results.
 
 ---
 
