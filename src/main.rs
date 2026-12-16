@@ -4,6 +4,7 @@ mod browser;
 mod icons;
 mod inspector;
 mod instance;
+mod player;
 mod shell;
 mod theme;
 use artwork::State as Art;
@@ -47,6 +48,7 @@ struct Preferences {
     theme: ThemePreference,
     aliases: String,
     gallery: bool,
+    media_height: Option<f32>,
     sort: Field,
     descending: bool,
 }
@@ -114,7 +116,9 @@ struct Desktop {
     repair: Option<Repair>,
     collapsed: bool,
     connected: Option<bool>,
-    eject: bool,
+    preview_request: Option<Vec<Rom>>,
+    refreshing: Option<std::time::Instant>,
+    player: Option<player::Player>,
     reveal: bool,
     total: usize,
     started: HashSet<PathBuf>,
@@ -277,6 +281,8 @@ impl Desktop {
         });
     }
     fn scan(&mut self, root: PathBuf) {
+        self.refreshing = Some(std::time::Instant::now());
+        self.player = None;
         let aliases = self.prefs.aliases.clone();
         self.start("Reading library…", move |tx, ctl| {
             let (root, rows) = library(root, aliases, &ctl)?;
@@ -289,6 +295,7 @@ impl Desktop {
         if games.is_empty() {
             return;
         }
+        self.refreshing = Some(std::time::Instant::now());
         self.total = games.len();
         self.started.clear();
         self.progress.clear();
@@ -432,6 +439,7 @@ impl Desktop {
     }
 
     fn select(&mut self, i: usize) {
+        self.player = None;
         self.selected = Some(i);
         self.tab = 0;
         self.auto_tab = true;
@@ -489,6 +497,7 @@ impl Desktop {
                         .into_iter()
                         .map(|(s, n)| (s.to_owned(), n))
                         .collect();
+                    self.player = None;
                     self.root = root;
                     self.rows = rows;
                     self.anchor = None;
@@ -615,7 +624,10 @@ impl Desktop {
                 }
             });
         ui.add_enabled_ui(
-            self.job.is_none() && self.confirm.is_none() && self.repair.is_none() && !self.eject,
+            self.job.is_none()
+                && self.confirm.is_none()
+                && self.repair.is_none()
+                && self.preview_request.is_none(),
             |ui| {
                 ui.horizontal(|ui| {
                     if ui.add(primary("Save to keyring")).clicked() {
@@ -748,6 +760,9 @@ impl Desktop {
         ui.collapsing("Lucide icon license", |ui| {
             ui.label(include_str!("../packaging/fonts/LUCIDE-LICENSE.txt"));
         });
+        ui.collapsing("Video playback licenses", |ui| {
+            ui.label(include_str!("../packaging/PLAYBACK-LICENSES.txt"));
+        });
     }
     fn preferences(&mut self, ctx: &Context) {
         let mut open = self.settings;
@@ -793,7 +808,7 @@ impl eframe::App for Desktop {
         if self.job.is_none()
             && self.confirm.is_none()
             && self.repair.is_none()
-            && !self.eject
+            && self.preview_request.is_none()
             && let Some(path) =
                 ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()))
             && path.is_dir()
@@ -801,7 +816,10 @@ impl eframe::App for Desktop {
             self.scan(path)
         }
         let busy = self.job.is_some();
-        let ready = !busy && self.confirm.is_none() && self.repair.is_none() && !self.eject;
+        let ready = !busy
+            && self.confirm.is_none()
+            && self.repair.is_none()
+            && self.preview_request.is_none();
         if self.counts.is_none() {
             let count = |scope| {
                 (0..self.rows.len())
@@ -850,13 +868,33 @@ impl eframe::App for Desktop {
         self.activity.show(ui);
         if !self.rows.is_empty() {
             let w = ui.available_width();
-            self.sidebar(ui, w, ready);
-            if !self.collapsed {
-                self.inspector(ui, w, ready);
-            }
+            self.sidebar(ui, w);
+            self.inspector(ui, w, ready);
         }
         self.browser(ui, &indices, &chosen, ready);
+        if self.collapsed || self.tab != 3 || self.selected.is_none() {
+            self.player = None;
+        }
         self.dialogs(&ctx, ready);
+        if let Some(games) = &self.preview_request {
+            let response = Modal::new(Id::unique("preview_request")).show(&ctx, |ui| {
+                ui.set_width(390.);
+                ui.heading("Preview changes");
+                ui.label(format!("Check {} {} against ScreenScraper using your current scrape settings.", games.len(), plural(games.len())));
+                ui.label("See the proposed gamelist.xml and which artwork would be downloaded. Nothing is written to your library.");
+                ui.weak("Lookups use API quota. Media files are not downloaded.");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() { ui.close(); }
+                    ui.add(primary("Run preview")).clicked()
+                }).inner
+            });
+            if response.inner {
+                let games = self.preview_request.take().unwrap();
+                self.scrape(games, true, false);
+            } else if response.should_close() {
+                self.preview_request = None;
+            }
+        }
         if self.settings {
             self.preferences(&ctx)
         }
@@ -897,10 +935,13 @@ impl eframe::App for Desktop {
         }
         if !self.preview.is_empty() && !busy {
             let mut open = true;
-            Window::new("XML preview · media downloads omitted")
+            Window::new("Preview changes · Nothing saved")
                 .open(&mut open)
                 .default_size(vec2(640., 440.))
                 .show(&ctx, |ui| {
+                    ui.label(
+                        "Proposed gamelist.xml. See individual game results for planned media.",
+                    );
                     ScrollArea::both().show(ui, |ui| {
                         ui.monospace(&self.preview);
                     });

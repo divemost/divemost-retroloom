@@ -136,3 +136,12 @@ pub fn install(ctx: &Context) {
         style.text_styles.insert(TextStyle::Heading, bold(19.));
     });
 }
+
+pub fn rotated(ui: &Ui, center: Pos2, label: &str, font: FontId, color: Color32, angle: f32) {
+    let galley = ui.painter().layout_no_wrap(label.into(), font, color);
+    let at = center - galley.size() * 0.5;
+    ui.painter().add(
+        epaint::TextShape::new(at, galley, color)
+            .with_angle_and_anchor(angle, Align2::CENTER_CENTER),
+    );
+}

@@ -114,6 +114,43 @@ impl Desktop {
         }
     }
 
+    fn refresh_button(&mut self, ui: &mut Ui, enabled: bool) -> bool {
+        let response = ui
+            .add_enabled(
+                enabled,
+                Button::new("")
+                    .min_size(vec2(34., 32.))
+                    .frame_when_inactive(false),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Rescan this library from disk");
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Rescan library"));
+        let mut angle = 0.;
+        if let Some(start) = self.refreshing {
+            let turns = start.elapsed().as_secs_f32() / 0.8;
+            if self.job.is_some() || turns < 1. {
+                angle = turns.fract() * std::f32::consts::TAU;
+                ui.ctx().request_repaint();
+            } else {
+                self.refreshing = None;
+            }
+        }
+        let color = if self.refreshing.is_some() {
+            accent(ui)
+        } else {
+            ui.visuals().text_color()
+        };
+        rotated(
+            ui,
+            response.rect.center(),
+            ic::REFRESH_CW,
+            symbol(19.),
+            color,
+            angle,
+        );
+        response.clicked()
+    }
+
     pub fn chrome(&mut self, ui: &mut Ui, ready: bool) {
         let custom = cfg!(target_os = "windows");
         let ctx = ui.ctx().clone();
@@ -156,28 +193,26 @@ impl Desktop {
                         RichText::new(short).size(15.),
                         icon(ic::CHEVRON_DOWN),
                     ))
-                    .frame(false)
+                    .frame_when_inactive(false)
                     .truncate();
-                    ui.add_enabled_ui(ready, |ui| {
-                        if ui
-                            .add_sized([limit.min(285.), 32.], folder)
-                            .on_hover_text(if path.is_empty() {
-                                "Open library"
-                            } else {
-                                &path
-                            })
-                            .clicked()
-                        {
-                            self.choose_folder()
-                        }
-                        if ui
-                            .add_enabled(!path.is_empty(), ghost(ic::REFRESH_CW))
-                            .on_hover_text("Rescan library")
-                            .clicked()
-                        {
-                            self.scan(self.root.clone())
-                        }
-                    });
+                    if ui
+                        .add_enabled_ui(ready, |ui| {
+                            ui.add_sized([limit.min(285.), 32.], folder)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(if path.is_empty() {
+                                    "Open library"
+                                } else {
+                                    &path
+                                })
+                                .clicked()
+                        })
+                        .inner
+                    {
+                        self.choose_folder()
+                    }
+                    if self.refresh_button(ui, ready && !path.is_empty()) {
+                        self.scan(self.root.clone());
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if custom {
                             for (symbol, name, cmd) in [
@@ -201,14 +236,6 @@ impl Desktop {
                             .clicked()
                         {
                             self.settings = true
-                        }
-                        if self.collapsed
-                            && ui
-                                .add(ghost(ic::PANEL_RIGHT))
-                                .on_hover_text("Show game details")
-                                .clicked()
-                        {
-                            self.collapsed = false;
                         }
                         if ui
                             .add(Button::new("ScreenScraper").frame(false))
@@ -321,7 +348,7 @@ impl Desktop {
             });
     }
 
-    pub fn sidebar(&mut self, ui: &mut Ui, w: f32, ready: bool) {
+    pub fn sidebar(&mut self, ui: &mut Ui, w: f32) {
         let width = (w * 0.168).clamp(174., 282.);
         Panel::left("library_navigation")
             .exact_size(width)
@@ -336,7 +363,6 @@ impl Desktop {
                 let (attention, missing) = self.counts.unwrap_or_default();
                 ui.spacing_mut().item_spacing.y = 4.;
                 ScrollArea::vertical()
-                    .max_height((ui.available_height() - 55.).max(80.))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -390,18 +416,6 @@ impl Desktop {
                     self.scope = scope;
                     self.system = system;
                     self.reveal = true;
-                }
-                ui.separator();
-                if ui
-                    .add_enabled(
-                        ready,
-                        Button::new((icon(ic::CHEVRON_UP), "Eject card"))
-                            .frame(false)
-                            .min_size(vec2(132., 36.)),
-                    )
-                    .clicked()
-                {
-                    self.eject = true;
                 }
             });
     }

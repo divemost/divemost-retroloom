@@ -585,7 +585,7 @@ impl Desktop {
                 let compact = ui.available_width() < 540.;
                 ui.horizontal(|ui| {
                     let count = format!("{heading}  {}", indices.len());
-                    let limit = (ui.available_width() - if compact { 210. } else { 315. }).max(75.);
+                    let limit = (ui.available_width() - if compact { 275. } else { 376. }).max(75.);
                     let (r, response) = ui.allocate_exact_size(vec2(limit, 40.), Sense::hover());
                     let font = bold(if wide { 26. } else { 19. });
                     let galley = ui.painter().layout_no_wrap(
@@ -624,16 +624,16 @@ impl Desktop {
                             .add_enabled(ready && n > 0, action(ic::DOWNLOAD, caption))
                             .clicked();
                         let b = if compact {
-                            Button::new(icon(ic::EYE))
+                            Button::new("Preview XML")
                         } else {
-                            Button::new((icon(ic::EYE), "Preview"))
+                            Button::new((icon(ic::EYE), "Preview changes"))
                         };
                         preview = ui
                             .add_enabled(
                                 ready && n > 0,
                                 b.min_size(vec2(44., 38.)).stroke(outline(ui)),
                             )
-                            .on_hover_text("Preview XML without changing files")
+                            .on_hover_text("Show proposed gamelist.xml changes. Uses API quota without saving files.")
                             .clicked();
                     });
                 });
@@ -762,7 +762,7 @@ impl Desktop {
                     });
                 }
                 if preview {
-                    self.scrape(games(&self.rows), true, false)
+                    self.preview_request = Some(games(&self.rows))
                 }
                 if confirm {
                     self.confirm = Some(games(&self.rows))

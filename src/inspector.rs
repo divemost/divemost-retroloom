@@ -95,22 +95,72 @@ fn metadata(ui: &mut Ui, row: &Row) {
 
 impl Desktop {
     pub fn inspector(&mut self, ui: &mut Ui, w: f32, ready: bool) {
-        let size = (w * 0.268).clamp(246., 470.);
-        Panel::right("game_inspector")
-            .exact_size(size)
-            .resizable(false)
+        if self.collapsed {
+            Panel::right("details_rail")
+                .exact_size(46.)
+                .resizable(false)
+                .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(5))
+                .show(ui, |ui| {
+                    let (r, response) = ui.allocate_exact_size(vec2(36., 184.), Sense::click());
+                    response.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, true, "Show game details")
+                    });
+                    if response.hovered() || response.has_focus() {
+                        ui.painter()
+                            .rect_filled(r, 5., ui.visuals().widgets.hovered.weak_bg_fill);
+                    }
+                    glyph(
+                        ui,
+                        Rect::from_min_size(r.min, vec2(36., 36.)),
+                        ic::CHEVRON_LEFT,
+                        20.,
+                        accent(ui),
+                    );
+                    rotated(
+                        ui,
+                        r.center() + vec2(0., 15.),
+                        "Show game details",
+                        bold(14.),
+                        ui.visuals().text_color(),
+                        std::f32::consts::FRAC_PI_2,
+                    );
+                    if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.collapsed = false;
+                    }
+                });
+            return;
+        }
+        let max_width = (ui.available_width() - 440.).max(246.);
+        Panel::right("resizable_details")
+            .default_size((w * 0.268).clamp(246., 470.))
+            .size_range(246. ..=max_width)
+            .resizable(true)
             .frame(
                 Frame::new()
                     .fill(ui.visuals().panel_fill)
                     .inner_margin(if w >= 1180. { 16 } else { 11 }),
             )
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let handle = Rect::from_center_size(
+                    pos2(
+                        ui.max_rect().left() - if w >= 1180. { 16. } else { 11. },
+                        ui.max_rect().center().y,
+                    ),
+                    vec2(4., 40.),
+                );
+                ui.painter()
+                    .with_clip_rect(ui.ctx().content_rect())
+                    .rect_filled(handle, 2., ui.visuals().weak_text_color());
                 ui.horizontal(|ui| {
                     ui.label(title("Game details", if w > 1260. { 23. } else { 19. }));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .add(ghost(ic::CHEVRON_DOWN))
-                            .on_hover_text("Collapse game details")
+                            .add(
+                                Button::new(("Hide", icon(ic::CHEVRON_RIGHT)))
+                                    .frame_when_inactive(false),
+                            )
+                            .on_hover_text("Hide game details")
                             .clicked()
                         {
                             self.collapsed = true;
@@ -121,7 +171,7 @@ impl Desktop {
                     ui.weak("Select a game to see its details.");
                     return;
                 };
-                let max_height = ((ui.available_height() - 44.) * 0.44).max(125.);
+                let max_height = (ui.available_height() - 110.).max(125.);
                 ScrollArea::vertical()
                     .id_salt(("details", i))
                     .max_height((ui.available_height() - 46.).max(60.))
@@ -146,19 +196,17 @@ impl Desktop {
         let rom = row.rom.clone();
         let cover = self.art.cover(i);
         let missing = matches!(cover, Art::Missing | Art::Unreadable);
-        let height = width
-            .min(max_height)
-            .min(if missing { width * 0.73 } else { width });
+        let automatic = (max_height * 0.49).min(if missing { width * 0.73 } else { width });
+        let height = self
+            .prefs
+            .media_height
+            .unwrap_or(automatic)
+            .clamp(120., max_height);
         let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let mut play = false;
+        let mut external = false;
         if self.tab == 3 {
-            if row.asset(3).is_some() {
-                ui.painter()
-                    .rect_filled(r, 6., ui.visuals().extreme_bg_color);
-                play = ui
-                    .place(r, Button::new((icon(ic::PLAY), "Play video")))
-                    .on_hover_text("Open the validated MP4 in your default player")
-                    .clicked();
+            if let Some(key) = row.asset(3) {
+                external = player::show(ui, r, &mut self.player, &self.root, &rom, key, ready);
             } else {
                 browser::placeholder(ui, r, "No video", false);
             }
@@ -174,6 +222,25 @@ impl Desktop {
                     browser::placeholder(ui, r, label, state == Art::Checking);
                 }
             }
+        }
+        let (bar, drag) = ui.allocate_exact_size(vec2(width, 8.), Sense::click_and_drag());
+        let drag = drag
+            .on_hover_cursor(CursorIcon::ResizeVertical)
+            .on_hover_text("Drag to resize artwork and video. Double-click to reset.");
+        let color = if drag.hovered() || drag.dragged() {
+            accent(ui)
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        ui.painter().rect_filled(
+            Rect::from_center_size(bar.center(), vec2(42., 4.)),
+            2.,
+            color,
+        );
+        if drag.double_clicked() {
+            self.prefs.media_height = None;
+        } else if drag.dragged() {
+            self.prefs.media_height = Some((height + drag.drag_delta().y).clamp(120., max_height));
         }
         let (tabs, _) = ui.allocate_exact_size(vec2(width, 33.), Sense::hover());
         ui.painter().hline(tabs.x_range(), tabs.bottom(), rule(ui));
@@ -349,7 +416,7 @@ impl Desktop {
             }
         }
         self.choices(ui, &rom);
-        if play && ready {
+        if external && ready {
             self.play_video(i)
         }
     }
@@ -411,17 +478,7 @@ impl Desktop {
         let root = self.root.clone();
         let rom = self.rows[i].rom.clone();
         self.start("Checking video…", move |_, ctl| {
-            let (dir, _) = engine::location(&root, &rom).map_err(|e| e.to_string())?;
-            let path = dir.join(&key);
-            if !engine::contained(&dir, &key)
-                || !path
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("mp4"))
-            {
-                return Err("Choose a local MP4 within the system folder.".into());
-            }
-            let bytes = artwork::read_file(&path, 128 << 20)?;
-            media::validate(&bytes, true).map_err(|_| "Invalid video")?;
+            let (path, _) = player::checked_file(&root, &rom, &key)?;
             if ctl.stopped() {
                 return Ok("Cancelled".into());
             }
@@ -463,7 +520,7 @@ impl Desktop {
                             if ui.add(primary("Scrape game")).clicked() {
                                 action = Some(false);
                             }
-                            if ui.button("Preview game").clicked() {
+                            if ui.button("Preview changes").clicked() {
                                 action = Some(true);
                             }
                             let refresh = ui.button("Refresh metadata").on_hover_text(
@@ -486,7 +543,7 @@ impl Desktop {
                 self.review = false;
                 let games = vec![row.rom.clone()];
                 if preview {
-                    self.scrape(games, true, false)
+                    self.preview_request = Some(games)
                 } else {
                     self.confirm = Some(games)
                 }
@@ -532,35 +589,6 @@ impl Desktop {
                 }
             }
         }
-        if self.eject {
-            let mut close = false;
-            let mut cancel = false;
-            Window::new("Eject card")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.set_width(370.);
-                    ui.label(self.root.display().to_string());
-                    ui.label("Close this library and open the system eject controls.");
-                    ui.label("Select the card there and wait for confirmation before removing it.");
-                    ui.horizontal(|ui| {
-                        cancel = ui.button("Cancel").clicked();
-                        close = ui.add(primary("Close library and continue")).clicked();
-                    });
-                });
-            if close {
-                let root = self.root.clone();
-                self.eject = false;
-                self.start("Closing library…", move |tx, _| {
-                    let _ = tx.send(Message::Library(PathBuf::new(), vec![]));
-                    eject_controls(&root)?;
-                    Ok("Library closed · Use your system to safely eject the card".into())
-                });
-            } else if cancel {
-                self.eject = false;
-            }
-        }
     }
 }
 
@@ -577,21 +605,4 @@ fn open_external(path: &std::path::Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn eject_controls(_: &std::path::Path) -> Result<(), String> {
-    std::process::Command::new("rundll32.exe")
-        .args(["shell32.dll,Control_RunDLL", "hotplug.dll"])
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-#[cfg(not(target_os = "windows"))]
-fn eject_controls(_: &std::path::Path) -> Result<(), String> {
-    open_external(std::path::Path::new(if cfg!(target_os = "macos") {
-        "/Volumes"
-    } else {
-        "/"
-    }))
 }

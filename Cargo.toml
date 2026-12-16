@@ -24,6 +24,9 @@ serde = {version = "1", features = ["derive"]}
 eframe = {version = "0.38", default-features = false, features = ["x11","wayland","glow","accesskit","default_fonts","clipboard","persistence"]}
 rfd = "0.18"
 keyring = {version = "3", features = ["windows-native","apple-native","sync-secret-service","crypto-rust","vendored"]}
+openh264 = "0.9.10"
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4"] }
+miniaudio = { version = "0.12.2", package = "om-fork-miniaudio", default-features = false }
 [dev-dependencies]
 sevenz-rust2 = {version = "0.28", default-features = false, features = ["compress","util"]}
 [profile.dev]
@@ -31,3 +34,7 @@ debug = 0
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+# The upstream pre-generated miniaudio bindings cover x86-64 desktops.
+[target.'cfg(not(target_arch = "x86_64"))'.dependencies]
+miniaudio = { version = "0.12.2", package = "om-fork-miniaudio", default-features = false, features = ["bindgen"] }
