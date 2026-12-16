@@ -21,7 +21,40 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Media downloads wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+8. **Check the UI refresh visually.** The status icons and list/details refresh were built without a display (no X, Wayland or screenshot tool on the agent machine), so they haven't been seen rendered. The owner should share screenshots in dark and light themes, idle and mid-scrape. `docs/library.png` also predates the refresh.
+9. **DESIGN.md.** There is none. The owner's global instructions ask to offer documenting the existing design system with Impeccable (`/impeccable document`).
+10. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Scrape status icons and a less flat UI
+
+Branch `feat/foundation`. Committed as "Show per-game scrape status and refresh the library and details layout". The owner asked for a spinner next to the game being processed, a green check when done and a red cross on failure, and then said the UI could be overhauled a bit because it felt flat. Done with the Impeccable skill as a refinement: the teal identity and both themes are kept, with no new visual world.
+
+### Changes
+
+- **Engine events** (`src/engine.rs`). `Event::Completed(rom)` is sent after a game is prepared. `Event::SystemDone(dir)` is sent after a system's gamelist was written or needed no change; never for previews or after cancellation.
+- **Status icons** (`src/main.rs`: `RowState`, `status_icon`, `success_color`). These are drawn with the painter, not typed glyphs, in a 16 px slot:
+  - spinner while working;
+  - grey check when prepared but not written (always the case in a preview);
+  - green check once the game's system is written;
+  - red cross on failure.
+  Each icon has hover text. Games skipped by policy or waiting for a choice get no icon. State resets at the start of each scrape, and spinners clear when the batch ends. Green is `rgb(24,122,64)` in light and `rgb(112,214,145)` in dark mode; red uses the existing `error_fg_color`.
+- **Library list.** Each row is a single click target allocated at full width (34 px):
+  - teal selection fill, hover fill and odd-row tint;
+  - a focus ring and keyboard activation;
+  - AccessKit info (`Role::Button`, selected state, filename).
+  The column header is a tinted band, the system column is muted, and "Unlisted" is muted. The Library heading shows the number of matching games.
+- **Details panel.**
+  - A fixed-height artwork frame, with "No artwork yet", "Loading artwork…" or "Artwork can't be shown" when there's no image.
+  - An 18 px title, the filename below it, and the system as a pill.
+  - The status in a tinted box with its icon (a red tint when it failed, with "View API log").
+  - Labelled full-width pickers for archive member and provider match.
+  - Full-width "Scrape game" (primary) above "Preview game".
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 55 tests. New test: `tests/engine.rs::completion_events_mark_games_then_their_system`. **Not visually verified** (see Open item 8).
 
 ---
 

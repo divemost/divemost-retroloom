@@ -31,6 +31,62 @@ struct Preferences {
     aliases: String,
 }
 
+/// Where a game stands in the current scrape or preview.
+#[derive(Clone, Copy, PartialEq)]
+enum RowState {
+    Working,
+    /// Prepared, but its system's gamelist.xml isn't written (yet, or at all in a preview).
+    Prepared,
+    Saved,
+    Failed,
+}
+
+/// Success green, tuned per theme for contrast against the list background.
+fn success_color(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        Color32::from_rgb(112, 214, 145)
+    } else {
+        Color32::from_rgb(24, 122, 64)
+    }
+}
+
+/// A 16 px status mark: spinner, check or cross, drawn rather than typed so it
+/// stays crisp at any scale. Empty space keeps rows aligned when there's no state.
+fn status_icon(ui: &mut Ui, state: Option<RowState>, busy: bool, preview: bool) {
+    let (rect, response) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+    let Some(state) = state else { return };
+    let visuals = ui.visuals().clone();
+    let at = |x: f32, y: f32| rect.min + vec2(x * rect.width(), y * rect.height());
+    let painter = ui.painter();
+    match state {
+        RowState::Working if busy => Spinner::new().size(14.).paint_at(ui, rect),
+        RowState::Working => {}
+        RowState::Prepared | RowState::Saved => {
+            let color = if state == RowState::Saved {
+                success_color(&visuals)
+            } else {
+                visuals.weak_text_color()
+            };
+            painter.add(Shape::line(
+                vec![at(0.18, 0.54), at(0.42, 0.76), at(0.84, 0.28)],
+                Stroke::new(2.2, color),
+            ));
+        }
+        RowState::Failed => {
+            let stroke = Stroke::new(2.2, visuals.error_fg_color);
+            painter.line_segment([at(0.24, 0.24), at(0.76, 0.76)], stroke);
+            painter.line_segment([at(0.76, 0.24), at(0.24, 0.76)], stroke);
+        }
+    }
+    response.on_hover_text(match state {
+        RowState::Working => "Working on this game",
+        RowState::Prepared if preview => "Prepared in a preview. Nothing was written",
+        RowState::Prepared => "Prepared. Not written to gamelist.xml yet",
+        RowState::Saved => "Saved to gamelist.xml",
+        RowState::Failed => "Couldn't complete. The status text says why",
+    });
+}
+
 struct Row {
     rom: Rom,
     filename: String,
@@ -70,6 +126,9 @@ struct Desktop {
     started: HashSet<PathBuf>,
     backups: Vec<PathBuf>,
     confirm: Option<Vec<Rom>>,
+    progress: HashMap<PathBuf, RowState>,
+    current: Option<PathBuf>,
+    previewing: bool,
 }
 fn library(
     mut root: PathBuf,
@@ -180,6 +239,9 @@ impl Desktop {
         }
         self.total = games.len();
         self.started.clear();
+        self.progress.clear();
+        self.current = None;
+        self.previewing = preview;
         self.preview.clear();
         self.backups.clear();
         let root = self.root.clone();
@@ -307,17 +369,45 @@ impl Desktop {
                         self.info = s.clone();
                         self.started.insert(p.clone());
                         self.errors.remove(&p);
+                        // A game that moved on without a result (skipped by policy)
+                        // loses its spinner when the next one starts.
+                        if self.current.as_ref() != Some(&p) {
+                            if let Some(previous) = self.current.take()
+                                && self.progress.get(&previous) == Some(&RowState::Working)
+                            {
+                                self.progress.remove(&previous);
+                            }
+                            self.current = Some(p.clone());
+                        }
+                        self.progress.insert(p.clone(), RowState::Working);
                         self.status.insert(p, s);
                     }
+                    Event::Completed(p) => {
+                        self.current = None;
+                        self.progress.insert(p, RowState::Prepared);
+                    }
+                    Event::SystemDone(dir) => {
+                        for (path, state) in &mut self.progress {
+                            if *state == RowState::Prepared && path.starts_with(&dir) {
+                                *state = RowState::Saved;
+                            }
+                        }
+                    }
                     Event::Failed(p, s) => {
+                        self.current = None;
+                        self.progress.insert(p.clone(), RowState::Failed);
                         self.errors.insert(p.clone());
                         self.status.insert(p, s);
                     }
                     Event::Matches(p, names) => {
+                        self.current = None;
+                        self.progress.remove(&p);
                         self.matches.insert(p.clone(), names);
                         self.status.insert(p, "Select a provider match".into());
                     }
                     Event::Choose(p, names) => {
+                        self.current = None;
+                        self.progress.remove(&p);
                         self.members.insert(p.clone(), names);
                         self.status.insert(p, "Select a member".into());
                     }
@@ -337,6 +427,8 @@ impl Desktop {
                 },
                 Ok(Message::AccountSaved) => self.account = Credentials::default(),
                 Ok(Message::Done(s)) => {
+                    self.current = None;
+                    self.progress.retain(|_, state| *state != RowState::Working);
                     self.info = s;
                     self.total = 0;
                     self.job = None;
@@ -688,34 +780,89 @@ impl eframe::App for Desktop {
                 .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(16))
                 .show(ui, |ui| {
                     ui.heading("Game details");
-                    ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(10.);
-                    if let Some(i) = self.selected {
+                    ui.add_space(12.);
+                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        let Some(i) = self.selected else {
+                            ui.weak("Select a game to see its artwork, preview its metadata or scrape it on its own.");
+                            return;
+                        };
+                        let visuals = ui.visuals().clone();
                         let r = &self.rows[i];
                         let rom = r.rom.clone();
-                        if let Some(texture) = &self.texture {
-                            ui.add(Image::new(texture).max_size(vec2(216., 224.)));
+                        // Artwork well: a fixed-height frame so the panel doesn't jump.
+                        Frame::new()
+                            .fill(visuals.extreme_bg_color)
+                            .corner_radius(10)
+                            .inner_margin(10)
+                            .show(ui, |ui| {
+                                ui.set_min_size(vec2(ui.available_width(), 160.));
+                                ui.vertical_centered(|ui| {
+                                    if let Some(texture) = &self.texture {
+                                        ui.add(
+                                            Image::new(texture)
+                                                .max_size(vec2(200., 220.))
+                                                .corner_radius(4),
+                                        );
+                                    } else {
+                                        ui.add_space(62.);
+                                        ui.weak(match (&r.image, busy) {
+                                            (None, _) => "No artwork yet",
+                                            (Some(_), true) => "Loading artwork…",
+                                            (Some(_), false) => "Artwork can't be shown",
+                                        });
+                                    }
+                                });
+                            });
+                        ui.add_space(12.);
+                        let title = if r.title.is_empty() { &r.filename } else { &r.title };
+                        ui.add(Label::new(RichText::new(title).size(18.).strong()).wrap());
+                        if !r.title.is_empty() {
+                            ui.add(Label::new(RichText::new(&r.filename).weak()).wrap());
                         }
-                        ui.add_space(8.);
-                        ui.heading(if r.title.is_empty() {
-                            &r.filename
-                        } else {
-                            &r.title
-                        });
-                        if !r.title.is_empty() { ui.weak(&r.filename); }
-                        ui.label(rom.system.to_uppercase());
-                        ui.separator();
+                        ui.add_space(6.);
+                        Frame::new()
+                            .fill(visuals.faint_bg_color)
+                            .corner_radius(10)
+                            .inner_margin(Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(rom.system.to_uppercase()).size(12.).strong());
+                            });
+                        ui.add_space(12.);
+                        let mut open_log = false;
                         if let Some(text) = self.status.get(&rom.path) {
-                            if self.errors.contains(&rom.path) {
-                                ui.colored_label(ui.visuals().error_fg_color, text);
-                                if ui.link("View API log").clicked() {
-                                    self.activity.open = true;
-                                }
+                            let failed = self.errors.contains(&rom.path);
+                            let (tint, color) = if failed {
+                                (visuals.error_fg_color.gamma_multiply(0.14), visuals.error_fg_color)
                             } else {
-                                ui.label(text);
-                            }
+                                (visuals.faint_bg_color, visuals.text_color())
+                            };
+                            Frame::new()
+                                .fill(tint)
+                                .corner_radius(8)
+                                .inner_margin(10)
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal_top(|ui| {
+                                        status_icon(
+                                            ui,
+                                            self.progress.get(&rom.path).copied(),
+                                            busy,
+                                            self.previewing,
+                                        );
+                                        ui.add(Label::new(RichText::new(text).color(color)).wrap());
+                                    });
+                                    if failed {
+                                        open_log = ui.link("View API log").clicked();
+                                    }
+                                });
+                            ui.add_space(12.);
                         }
+                        if open_log {
+                            self.activity.open = true;
+                        }
+                        let width = ui.available_width();
                         if let Some(choices) = self.members.get(&rom.path) {
+                            ui.weak("Archive member");
                             let choice = self
                                 .prefs
                                 .options
@@ -723,6 +870,7 @@ impl eframe::App for Desktop {
                                 .entry(rom.path.clone())
                                 .or_default();
                             ComboBox::from_id_salt("member")
+                                .width(width)
                                 .selected_text(if choice.is_empty() {
                                     "Choose ROM"
                                 } else {
@@ -737,8 +885,10 @@ impl eframe::App for Desktop {
                                         }
                                     }
                                 });
+                            ui.add_space(10.);
                         }
                         if let Some(names) = self.matches.get(&rom.path) {
+                            ui.weak("Provider match");
                             let choice = self
                                 .prefs
                                 .options
@@ -746,6 +896,7 @@ impl eframe::App for Desktop {
                                 .entry(rom.path.clone())
                                 .or_default();
                             ComboBox::from_id_salt("provider_match")
+                                .width(width)
                                 .selected_text(if choice.is_empty() {
                                     "Choose match"
                                 } else {
@@ -756,16 +907,21 @@ impl eframe::App for Desktop {
                                         ui.selectable_value(choice, name.clone(), name);
                                     }
                                 });
+                            ui.add_space(10.);
                         }
-                        if ui.add_enabled(ready, Button::new("Preview game")).clicked() {
-                            self.scrape(vec![rom.clone()], true)
+                        if ui
+                            .add_enabled(ready, primary("Scrape game").min_size(vec2(width, 34.)))
+                            .clicked()
+                        {
+                            self.confirm = Some(vec![rom.clone()])
                         }
-                        if ui.add_enabled(ready, primary("Scrape game")).clicked() {
-                            self.confirm = Some(vec![rom])
+                        ui.add_space(2.);
+                        if ui
+                            .add_enabled(ready, Button::new("Preview game").min_size(vec2(width, 32.)))
+                            .clicked()
+                        {
+                            self.scrape(vec![rom], true)
                         }
-                    } else {
-                        ui.weak("Select a ROM to view its artwork, preview metadata or scrape one game.");
-                    }
                     });
                 });
         }
@@ -794,18 +950,6 @@ impl eframe::App for Desktop {
                     });
                     return;
                 }
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Library").strong().size(21.));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let bg = ui.visuals().panel_fill;
-                        ui.add(
-                            TextEdit::singleline(&mut self.query)
-                                .background_color(bg)
-                                .hint_text("Search games")
-                                .desired_width(208.),
-                        );
-                    });
-                });
                 let q = self.query.to_lowercase();
                 let indices: Vec<_> = self
                     .rows
@@ -819,6 +963,26 @@ impl eframe::App for Desktop {
                     })
                     .map(|(i, _)| i)
                     .collect();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Library").strong().size(21.));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {}",
+                            indices.len(),
+                            if indices.len() == 1 { "game" } else { "games" }
+                        ))
+                        .color(ui.visuals().weak_text_color()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let bg = ui.visuals().panel_fill;
+                        ui.add(
+                            TextEdit::singleline(&mut self.query)
+                                .background_color(bg)
+                                .hint_text("Search games")
+                                .desired_width(208.),
+                        );
+                    });
+                });
                 ui.horizontal_wrapped(|ui| {
                     let games = || {
                         indices
@@ -863,64 +1027,138 @@ impl eframe::App for Desktop {
                         )
                     }
                 });
-                ui.separator();
-                let width = ((ui.available_width() - 120.) * 0.49).clamp(150., 530.);
-                let cell = |text| Label::new(text).halign(Align::Min).truncate();
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [width, 20.],
-                        Button::new(RichText::new("ROM file").weak())
-                            .frame(false)
-                            .sense(Sense::hover())
-                            .right_text(""),
+                ui.add_space(10.);
+                let full = ui.available_width();
+                let file_width = ((full - 160.) * 0.55).clamp(160., 560.);
+                // File, system and status columns inside a row or header rect.
+                let columns = move |rect: Rect| {
+                    let file = Rect::from_min_size(
+                        rect.min + vec2(12., 0.),
+                        vec2(file_width - 12., rect.height()),
                     );
-                    ui.add_sized([100., 20.], cell(RichText::new("System").weak()));
-                    ui.weak("Status");
-                });
-                ui.separator();
+                    let system = Rect::from_min_size(
+                        pos2(file.max.x + 10., rect.min.y),
+                        vec2(84., rect.height()),
+                    );
+                    let status = Rect::from_min_max(
+                        pos2(system.max.x + 10., rect.min.y),
+                        pos2(rect.max.x - 10., rect.max.y),
+                    );
+                    (file, system, status)
+                };
+                let cell = |text| {
+                    Label::new(text)
+                        .halign(Align::Min)
+                        .truncate()
+                        .selectable(false)
+                };
+                let (header, _) = ui.allocate_exact_size(vec2(full, 30.), Sense::hover());
+                ui.painter()
+                    .rect_filled(header, 6., ui.visuals().faint_bg_color);
+                let (file, system, status) = columns(header);
+                let weak = ui.visuals().weak_text_color();
+                for (rect, title) in [(file, "ROM file"), (system, "System"), (status, "Status")] {
+                    ui.put(
+                        rect,
+                        cell(RichText::new(title).size(12.5).strong().color(weak)),
+                    );
+                }
+                ui.add_space(4.);
                 if indices.is_empty() {
+                    ui.add_space(12.);
                     ui.weak("No games match this search and system.");
                 }
-                ScrollArea::vertical().show_rows(ui, 30., indices.len(), |ui, range| {
-                    for &i in &indices[range] {
-                        let row = &self.rows[i];
-                        let path = &row.rom.path;
-                        let label = self.status.get(path).map(String::as_str).unwrap_or(
-                            if row.title.is_empty() {
-                                "Unlisted"
+                const ROW: f32 = 34.;
+                ui.spacing_mut().item_spacing.y = 0.;
+                let mut clicked = None;
+                ScrollArea::vertical().auto_shrink(false).show_rows(
+                    ui,
+                    ROW,
+                    indices.len(),
+                    |ui, range| {
+                        for (offset, &i) in indices[range.clone()].iter().enumerate() {
+                            let row = &self.rows[i];
+                            let path = &row.rom.path;
+                            let selected = self.selected == Some(i);
+                            let (rect, response) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), ROW),
+                                Sense::click(),
+                            );
+                            response.widget_info(|| {
+                                WidgetInfo::selected(Role::Button, ready, selected, &row.filename)
+                            });
+                            let visuals = ui.visuals();
+                            let fill = if selected {
+                                visuals.selection.bg_fill
+                            } else if response.hovered() {
+                                visuals.widgets.hovered.weak_bg_fill
+                            } else if (range.start + offset) % 2 == 1 {
+                                visuals.faint_bg_color
                             } else {
-                                "Listed"
-                            },
-                        );
-                        let color = if self.errors.contains(path) {
-                            ui.visuals().error_fg_color
-                        } else {
-                            ui.visuals().text_color()
-                        };
-                        let clicked = ui
-                            .horizontal(|ui| {
-                                let button =
-                                    Button::selectable(self.selected == Some(i), &row.filename)
-                                        .right_text("")
-                                        .truncate();
-                                let clicked = ui
-                                    .add_sized([width, 30.], button)
-                                    .on_hover_text(&row.filename)
-                                    .clicked();
-                                ui.add_sized(
-                                    [100., 30.],
-                                    cell(RichText::new(row.rom.system.to_uppercase()).size(13.)),
+                                Color32::TRANSPARENT
+                            };
+                            ui.painter().rect_filled(rect, 6., fill);
+                            if response.has_focus() {
+                                ui.painter().rect_stroke(
+                                    rect.shrink(1.),
+                                    6.,
+                                    visuals.selection.stroke,
+                                    StrokeKind::Inside,
                                 );
-                                ui.add(Label::new(RichText::new(label).color(color)).truncate())
-                                    .on_hover_text(label);
-                                clicked
-                            })
-                            .inner;
-                        if clicked && ready {
-                            self.select(i)
+                            }
+                            let failed = self.errors.contains(path);
+                            let label = self.status.get(path).map(String::as_str).unwrap_or(
+                                if row.title.is_empty() {
+                                    "Unlisted"
+                                } else {
+                                    "Listed"
+                                },
+                            );
+                            let label_color = if failed {
+                                visuals.error_fg_color
+                            } else if self.status.contains_key(path) || !row.title.is_empty() {
+                                visuals.text_color()
+                            } else {
+                                visuals.weak_text_color()
+                            };
+                            let system_color = visuals.weak_text_color();
+                            let (file, system, status) = columns(rect);
+                            ui.put(file, cell(RichText::new(&row.filename)));
+                            ui.put(
+                                system,
+                                cell(
+                                    RichText::new(row.rom.system.to_uppercase())
+                                        .size(12.5)
+                                        .color(system_color),
+                                ),
+                            );
+                            ui.scope_builder(
+                                UiBuilder::new()
+                                    .max_rect(status)
+                                    .layout(Layout::left_to_right(Align::Center)),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.;
+                                    status_icon(
+                                        ui,
+                                        self.progress.get(path).copied(),
+                                        busy,
+                                        self.previewing,
+                                    );
+                                    ui.add(cell(RichText::new(label).color(label_color)))
+                                        .on_hover_text(label);
+                                },
+                            );
+                            if response.on_hover_text(&row.filename).clicked() {
+                                clicked = Some(i);
+                            }
                         }
-                    }
-                });
+                    },
+                );
+                if let Some(i) = clicked
+                    && ready
+                {
+                    self.select(i)
+                }
             });
         if self.settings {
             self.preferences(&ctx)

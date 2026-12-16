@@ -565,3 +565,46 @@ async fn discs_use_track_hash_then_name() {
     let xml = gamelist::read(&psx).unwrap().unwrap();
     assert!(xml.contains("<path>./Saga.m3u</path>") && xml.contains("<name>Named.chd</name>"));
 }
+
+#[tokio::test]
+async fn completion_events_mark_games_then_their_system() {
+    let d = tempfile::tempdir().unwrap();
+    let wsc = d.path().join("wswanc");
+    fs::create_dir(&wsc).unwrap();
+    fs::write(wsc.join("a.wsc"), b"abc").unwrap();
+    fs::write(wsc.join("b.wsc"), b"abd").unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let ctl = Control::default();
+    let mut options = Options {
+        kinds: vec![],
+        ..Default::default()
+    };
+    let collect = |options: Options| {
+        let roms = roms.clone();
+        let ctl = &ctl;
+        let root = d.path().to_owned();
+        async move {
+            let mut events = Vec::new();
+            run(&root, &roms, &Rich, &options, ctl, |e| match e {
+                Event::Completed(p) => {
+                    events.push(format!("done {}", p.file_name().unwrap().to_string_lossy()))
+                }
+                Event::SystemDone(dir) => events.push(format!(
+                    "system {}",
+                    dir.file_name().unwrap().to_string_lossy()
+                )),
+                _ => {}
+            })
+            .await
+            .unwrap();
+            events
+        }
+    };
+    // A preview prepares games but never reports a written system.
+    assert_eq!(collect(options.clone()).await, ["done a.wsc", "done b.wsc"]);
+    options.preview = false;
+    assert_eq!(
+        collect(options).await,
+        ["done a.wsc", "done b.wsc", "system wswanc"]
+    );
+}

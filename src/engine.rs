@@ -128,6 +128,11 @@ pub enum Event {
     Failed(PathBuf, String),
     Preview(PathBuf, String),
     Saved(PathBuf, Option<PathBuf>),
+    /// A game was prepared. It isn't in `gamelist.xml` until its system is done.
+    Completed(PathBuf),
+    /// A system's games were written (or needed no change). Not sent for previews
+    /// or after cancellation.
+    SystemDone(PathBuf),
 }
 #[derive(Default, Debug)]
 pub struct Summary {
@@ -637,6 +642,7 @@ pub async fn run(
                     control.log.note("Game prepared.");
                     entries.push(entry);
                     summary.prepared += 1;
+                    (batch.send)(Event::Completed(rom.path.clone()));
                 }
                 Err(Problem::Matches(names)) => {
                     summary.skipped += 1;
@@ -689,11 +695,14 @@ pub async fn run(
                     || (settings.kinds.iter().any(|k| k.tag() == tag) && missing_file(&dir, value))
             })?;
             if settings.preview {
-                (batch.send)(Event::Preview(dir, after));
-            } else if after != xml && !control.stopped() {
-                let backup = gamelist::commit(&dir, before.as_deref(), &after)?;
-                summary.systems_written += 1;
-                (batch.send)(Event::Saved(dir, backup));
+                (batch.send)(Event::Preview(dir.clone(), after));
+            } else if !control.stopped() {
+                if after != xml {
+                    let backup = gamelist::commit(&dir, before.as_deref(), &after)?;
+                    summary.systems_written += 1;
+                    (batch.send)(Event::Saved(dir.clone(), backup));
+                }
+                (batch.send)(Event::SystemDone(dir.clone()));
             }
         }
         if summary.blocked {
