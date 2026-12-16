@@ -21,9 +21,21 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Hashing now overlaps lookups and archives are read once (see "Optimisation pass"); nobody has timed it on a real SMB share yet. Media downloads still wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **Check the UI refresh visually.** The status icons, list/details refresh and the sort/filter/tick controls were built without a display (no X, Wayland or screenshot tool on the agent machine), so they haven't been seen rendered. The owner should share screenshots in dark and light themes, idle and mid-scrape. `docs/library.png` also predates the refresh.
+8. **UI review (partly done).** The owner supplied two dark-theme Windows screenshots after scraping. See the design discussion below. A light theme check, mid-scrape view, keyboard and small-window checks are still open. `docs/library.png` predates the refresh.
 9. **DESIGN.md.** There is none. The owner's global instructions ask to offer documenting the existing design system with Impeccable (`/impeccable document`).
 10. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Codex · Library design discussion
+
+Reviewed the owner's dark-theme screenshots and the branch at `1bb7de1`. Only this log changed, committed as "Record library design discussion and remaining UI checks". No design has been approved or implemented.
+
+- A game can show “Skipped by policy” and “Artwork can't be shown” at the same time. The skip rule and the state of local files answer different questions. A ScreenScraper marker alone can trigger Fill's skip. An unavailable preview alone does not establish that a file is missing.
+- Shared two concept images in chat. One shows a left-aligned list with separate last-run and artwork columns. The other shows a cover grid and a proposed repair action for a verified missing file. Both keep the same filters, selection and inspector. Preserve the existing rule that only visible checked games are in the selected batch.
+- If pursued, classify missing, unreadable and unchecked media separately. Keep media checks off the UI thread, especially on network shares. Keep the activity log accessible from the status bar.
+
+Verified the reviewed revision on Linux with `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets`. All 59 tests passed.
 
 ---
 
