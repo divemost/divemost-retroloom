@@ -23,6 +23,14 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Pushed and CI green
+
+The owner asked to push `feat/foundation`. Pushed `764288e..38e2041` (a fast-forward). On `38e2041`:
+- **Rust CI** passed: fmt, Clippy and tests on windows-latest, ubuntu-latest and macos-15-intel, plus `cargo audit`. Run `49779189391`.
+- **Windows alpha artifacts** passed: release build, plus a silent install and uninstall of the per-user installer. Run `49779189398`. Its artifact is the Windows build to use for testing on a real device.
+
+---
+
 ## 2026-12-16 · Claude · Hide discs an M3U lists
 
 Branch `feat/foundation`. Committed as "Hide discs that an M3U playlist lists". The owner asked for this follow-up to disc identification.
