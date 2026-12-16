@@ -1,8 +1,8 @@
 [Setup]
 AppId=org.divemost.Retroloom
 AppName=Retroloom
-AppVersion=0.1.0-alpha.1
-VersionInfoVersion=0.1.0.1
+AppVersion=0.1.0-alpha.2
+VersionInfoVersion=0.1.0.2
 AppPublisher=divemost
 DefaultDirName={localappdata}\Programs\Retroloom
 PrivilegesRequired=lowest
@@ -10,7 +10,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=retroloom.ico
 UninstallDisplayIcon={app}\retroloom.exe
-OutputBaseFilename=Retroloom-0.1.0-alpha.1-Setup
+OutputBaseFilename=Retroloom-0.1.0-alpha.2-Setup
 OutputDir=..\target\installer
 Compression=lzma2
 SolidCompression=yes

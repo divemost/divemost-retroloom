@@ -8,6 +8,12 @@ Obtain credentials and redistribution terms directly from [ScreenScraper](https:
 
 Only HTTPS on api.screenscraper.fr port 443 is accepted for media. No userinfo, cross-host redirects, fallback CDNs or redirects of any kind. This is a conservative allowlist. Verify it against responses from an authorized live account before expanding. Client-side scheduling uses one request per second and counts retries and media requests toward reported remaining daily limits. Unknown limits still rely on HTTP throttling. Local cancellation cannot undo quota consumed on the server.
 
+## Desktop diagnostics and startup
+
+The log accepts static messages, classified HTTP data, numeric metrics and typed errors. It never formats a raw transport error. Entries expire after 500 events or on exit. Copying is explicit and includes all retained entries. System clipboard history can outlive the session. Developer debug parameters are not used.
+
+An OS file lock on an empty instance.lock in the application profile prevents duplicate launches. The file remains after shutdown. The OS releases the lock when the process exits, including after a crash. This covers builds using the same profile and lock protocol. Separate per-library write protection remains necessary.
+
 ## Untrusted data and local storage
 
 - ROM inputs are read only. The supported workflow scans regular files, checks path components for links or Windows reparse points, and never opens archive member names as file paths. Hashes serve identification. Existing media is compared byte-for-byte before reuse.

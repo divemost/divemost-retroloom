@@ -20,5 +20,6 @@
 
 - [x] Record bounded, credential-free diagnostics for account checks, lookups, quota, retries and media. Distinguish invalid responses, missing titles and media policy failures.
 - [x] Exercise malformed responses, log privacy and opt-in filename fallback offline.
-- [ ] Add the live API log, copying and filtering. Review library and settings layouts.
-- [ ] Verify the Windows artifact and reproduce the reported failure with an authorized account.
+- [x] Add the live API log, copying and filtering. Check the library and settings on the Linux desktop with the four synthetic entries.
+- [x] Prevent concurrent clients per user profile. Verify with a child process and a repeated Linux desktop launch.
+- [ ] Reproduce the reported lookup failure with an authorized account on Windows.

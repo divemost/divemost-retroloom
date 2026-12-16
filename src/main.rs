@@ -497,7 +497,7 @@ impl Desktop {
         let mut open = self.settings;
         Window::new("Settings")
             .open(&mut open)
-            .default_size([556., 394.])
+            .default_size([556., 464.])
             .collapsible(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .vscroll(true)
@@ -858,7 +858,13 @@ impl eframe::App for Desktop {
                 let width = ((ui.available_width() - 120.) * 0.49).clamp(150., 530.);
                 let cell = |text| Label::new(text).halign(Align::Min).truncate();
                 ui.horizontal(|ui| {
-                    ui.add_sized([width, 20.], cell(RichText::new("  ROM file").weak()));
+                    ui.add_sized(
+                        [width, 20.],
+                        Button::new(RichText::new("ROM file").weak())
+                            .frame(false)
+                            .sense(Sense::hover())
+                            .right_text(""),
+                    );
                     ui.add_sized([100., 20.], cell(RichText::new("System").weak()));
                     ui.weak("Status");
                 });

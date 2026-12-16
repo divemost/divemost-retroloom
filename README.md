@@ -1,4 +1,4 @@
-# Retroloom · 0.1.0-alpha.1
+# Retroloom · 0.1.0-alpha.2
 
 Retroloom prepares a ROM library or mounted KNULLI card from a desktop computer. Metadata and media live alongside the games, so the handheld can use them offline. The project is licensed under [GPL-3.0-only](LICENSE).
 
@@ -12,13 +12,20 @@ Retroloom prepares a ROM library or mounted KNULLI card from a desktop computer.
 
 ## Test filename lookup
 
-[Download the filename test library](docs/Retroloom-Filename-Test.zip?raw=true) and open the extracted `roms` folder separately. Its four real game titles are attached to text placeholders. Enable **Try filename if hashes miss** and use **Preview game** on one entry. This uses ScreenScraper quota. In alpha.1, the filename-only retry runs after a 404. A match is not guaranteed.
+[Download the filename test library](docs/Retroloom-Filename-Test.zip?raw=true) and open the extracted `roms` folder separately. Its four real game titles are attached to text placeholders. In **Settings → Metadata**, enable **Try filename if hashes miss** and use **Preview game** on one entry. This uses ScreenScraper quota. Retroloom tries a filename alone after an HTTP 404 or an empty game list. Other errors stop that lookup. A match is not guaranteed.
+
+## Diagnose a ScreenScraper error
+
+Open **API log** in the toolbar. Drag the top edge to resize it. The log records activity even while closed. **Clear** the log, run **Test saved account** or **Preview game** once, then inspect **All activity**. The account check and game lookup use separate endpoints. A successful account test only verifies the account. A preview skips media downloads, so a problem during a download will appear only when scraping.
+
+The log shows UTC time, lookup method, HTTP status, content type, timing, retries, reported quota and specific errors. **Warnings & errors** filters the display. **Copy log** copies all retained entries to the clipboard. Review the text before sharing. Only the last 500 entries are held in memory. The log excludes credentials, URLs, response bodies, filenames and hashes. Logging itself sends no requests and uses no developer debug quota.
 
 ## Windows
 
 1. Open a successful [Windows alpha artifacts run](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml?query=branch%3Afeat%2Ffoundation) and download the Windows x64 artifact while signed into GitHub. Check that the Rust CI run for the same commit passed.
 2. Extract the archive. Run the standalone `retroloom.exe` under `target/release` or the per-user setup program under `target/installer`. Builds are unsigned. The installer uses the current user's Programs directory and Start menu. It does not need administrator rights.
-3. To remove an installation, use Windows **Installed apps**. Use **Forget account** first if you also want to remove the credential record. Preferences live in the user profile outside the installation directory. Uninstalling leaves your library alone.
+3. Only one copy of this build runs per user profile. A repeat launch exits immediately, including when a folder argument is supplied. Open another library from the running window. Close older builds before starting this one.
+4. To remove an installation, use Windows **Installed apps**. Use **Forget account** first if you also want to remove the credential record. Preferences live in the user profile outside the installation directory. Uninstalling leaves your library alone.
 
 ## Prepare a card
 

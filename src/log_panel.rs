@@ -98,3 +98,19 @@ impl LogPanel {
             });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn copy_includes_version_and_context_until_cleared() {
+        let log = ApiLog::default();
+        log.note("Starting preview.");
+        log.error("Missing game.");
+        let text = copy_text(&log.snapshot());
+        assert!(text.contains(env!("CARGO_PKG_VERSION")));
+        assert!(text.contains("Starting preview.") && text.contains("Missing game."));
+        log.clear();
+        assert_eq!(copy_text(&log.snapshot()).lines().count(), 1);
+    }
+}
