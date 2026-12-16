@@ -23,6 +23,12 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Owner (via Claude) · First live scrape
+
+The owner tested the build from `38e2041` and reports that scraping with their own ScreenScraper account succeeded. Which systems, formats and features were covered is not recorded yet, so the **Open items** stay open until those details are confirmed.
+
+---
+
 ## 2026-12-16 · Claude · Pushed and CI green
 
 The owner asked to push `feat/foundation`. Pushed `764288e..38e2041` (a fast-forward). On `38e2041`:
