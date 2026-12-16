@@ -249,7 +249,8 @@ impl Desktop {
             tick = Rect::from_min_size(r.min + vec2(6., 6.), vec2(24., 24.));
             if hover
                 || row.ticked
-                || r.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO)))
+                // Layer-aware, so a window over the list doesn't highlight rows under it.
+                || ui.rect_contains_pointer(r)
             {
                 p.rect_filled(tick, 4., v.extreme_bg_color);
                 tick_box(ui, tick, Some(row.ticked));
@@ -276,7 +277,8 @@ impl Desktop {
                 p.rect_filled(area(r, 0., 3.), 1., accent(ui));
             } else if hover
                 || row.ticked
-                || r.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO)))
+                // Layer-aware, so a window over the list doesn't highlight rows under it.
+                || ui.rect_contains_pointer(r)
             {
                 p.rect_filled(r, 4., v.widgets.hovered.weak_bg_fill);
             }

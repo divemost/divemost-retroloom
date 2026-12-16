@@ -27,6 +27,26 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Settings window, hover fixes and a sliding API log
+
+Branch `feat/foundation`. The owner allowed specific UI fixes that respect Codex's design: the Settings header looked out of place, the Settings window could be resized, hovering in Settings highlighted the list behind it, hovering top-bar buttons made everything jump a pixel, and the API log should slide up.
+
+### Changes
+
+- **Hover jump** (`src/theme.rs`). egui gives a button frame's stroke room by shrinking its margin by the stroke width, rounded to whole pixels. The hover and press stroke was 1.5 px (`selection.stroke`) against 1 px when idle, so a hovered button was 0.5 px smaller per side and the top bar moved by a pixel. Now hover and press use 1 px in the mint selection colour, and `selection.stroke` is 2 px. A focused text field uses that stroke, so it no longer shifts either.
+  - New test `theme::tests::interaction_states_keep_widget_sizes` covers both themes. It fails with the old 1.5 px stroke; that was checked.
+- **Settings header** (`src/main.rs::preferences`). The grey band was egui's untouched `widgets.open.weak_bg_fill`, the fill for the focused window's title bar. Settings now has no egui title bar: a bold "Settings" heading, a `ghost(ic::X)` close button on the right, and Esc closes it unless a text field had focus. The theme sets `widgets.open.weak_bg_fill` to `faint_bg_color`, so other dialogs' title bars and open drop-downs use the panel tint instead of grey.
+- **Fixed size.** Settings uses `fixed_size([556, 464])` and `resizable(false)`. The tab content scrolls in its own `ScrollArea`, so the heading and tabs stay put.
+- **Hover through windows** (`src/browser.rs`). List rows and gallery tick boxes were lit by `r.contains(pointer.hover_pos())`, which ignores layers. They now use `ui.rect_contains_pointer(r)`, which checks that the list's layer is the one under the pointer.
+- **API log** (`src/log_panel.rs`). It uses `Panel::show_collapsible` with `drag_to_open(false)`, so it slides up from the footer and back down (egui's 0.2 s cubic ease-out). Dragging it below its minimum height closes it.
+- **DESIGN.md.** Records whole-pixel strokes, layer-aware custom hover, the Settings window and the sliding log.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 71 tests. **Not seen rendered**: there's no display on the agent machine. The size test proves the hover jump is gone; the header, the hover leak and the slide need the owner's eyes.
+
+---
+
 ## 2026-12-16 · Claude · Windows CI green on alpha.4
 
 No code change. Codex's fix in `3fd2864` ("Generate Windows miniaudio bindings from the matching header") worked: **Rust CI** (run `49807563677`) and **Windows alpha artifacts** (run `49807563723`, which builds and silently installs the installer) both passed. The alpha.4 installer is the `Retroloom-Windows-x64-alpha` artifact of that run.

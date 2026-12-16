@@ -766,14 +766,26 @@ impl Desktop {
     }
     fn preferences(&mut self, ctx: &Context) {
         let mut open = self.settings;
+        // Read focus from the last frame, so Esc in a text field only leaves the field.
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !ctx.egui_wants_keyboard_input() {
+            open = false;
+        }
         Window::new("Settings")
-            .open(&mut open)
-            .default_size([556., 464.])
+            .title_bar(false)
+            .fixed_size([556., 464.])
             .collapsible(false)
+            .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .vscroll(true)
             .show(ctx, |ui| {
-                ui.set_min_size(vec2(518., 340.));
+                ui.horizontal(|ui| {
+                    ui.heading("Settings");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(ghost(ic::X)).on_hover_text("Close (Esc)").clicked() {
+                            open = false;
+                        }
+                    });
+                });
+                ui.add_space(4.);
                 ui.horizontal(|ui| {
                     for (i, title) in ["Account", "Metadata", "Artwork & video", "Library & theme"]
                         .into_iter()
@@ -784,12 +796,15 @@ impl Desktop {
                 });
                 ui.separator();
                 ui.add_space(4.);
-                match self.settings_tab {
-                    0 => self.account_settings(ui),
-                    1 => self.metadata_settings(ui),
-                    2 => self.artwork_settings(ui),
-                    _ => self.library_settings(ui),
-                }
+                ScrollArea::vertical()
+                    .id_salt(self.settings_tab)
+                    .auto_shrink(false)
+                    .show(ui, |ui| match self.settings_tab {
+                        0 => self.account_settings(ui),
+                        1 => self.metadata_settings(ui),
+                        2 => self.artwork_settings(ui),
+                        _ => self.library_settings(ui),
+                    });
             });
         if !open {
             self.account = Credentials::default()

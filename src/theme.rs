@@ -112,7 +112,9 @@ pub fn install(ctx: &Context) {
         v.override_text_color = Some(color([232, 239, 249], [26, 39, 55]));
         v.weak_text_color = Some(color([164, 183, 206], [73, 94, 115]));
         v.selection.bg_fill = color([24, 66, 68], [198, 239, 228]);
-        v.selection.stroke = Stroke::new(1.5, color([108, 246, 210], [10, 115, 91]));
+        // Whole-pixel strokes: egui offsets a frame's margin by its stroke width, rounded
+        // to whole pixels, so a fractional width moves the layout on hover or focus.
+        v.selection.stroke = Stroke::new(2., color([108, 246, 210], [10, 115, 91]));
         v.error_fg_color = color([255, 142, 135], [175, 38, 33]);
         v.warn_fg_color = color([255, 198, 85], [138, 76, 6]);
         v.hyperlink_color = color([100, 239, 206], [12, 103, 84]);
@@ -120,9 +122,11 @@ pub fn install(ctx: &Context) {
         v.widgets.inactive.weak_bg_fill = color([27, 38, 52], [228, 236, 243]);
         v.widgets.inactive.bg_stroke = Stroke::new(1., color([73, 90, 110], [170, 187, 203]));
         v.widgets.hovered.weak_bg_fill = color([37, 54, 71], [213, 227, 236]);
-        v.widgets.hovered.bg_stroke = v.selection.stroke;
+        v.widgets.hovered.bg_stroke = Stroke::new(1., v.selection.stroke.color);
         v.widgets.active.weak_bg_fill = v.selection.bg_fill;
-        v.widgets.active.bg_stroke = v.selection.stroke;
+        v.widgets.active.bg_stroke = Stroke::new(1., v.selection.stroke.color);
+        // Window title bars and open drop-downs use the panel tint, not egui's grey.
+        v.widgets.open.weak_bg_fill = v.faint_bg_color;
         style.spacing.window_margin = Margin::same(16);
         style.spacing.item_spacing = vec2(9., 8.);
         style.spacing.button_padding = vec2(11., 6.);
@@ -144,4 +148,45 @@ pub fn rotated(ui: &Ui, center: Pos2, label: &str, font: FontId, color: Color32,
         epaint::TextShape::new(at, galley, color)
             .with_angle_and_anchor(angle, Align2::CENTER_CENTER),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hover, press and focus must not change how much room a button or text field
+    /// takes, or the rows around it move by a pixel.
+    #[test]
+    fn interaction_states_keep_widget_sizes() {
+        let ctx = Context::default();
+        for theme in [Theme::Dark, Theme::Light] {
+            ctx.set_theme(theme);
+            install(&ctx);
+            let style = ctx.global_style();
+            let w = &style.visuals.widgets;
+            let room = |stroke: Stroke, expansion: f32| {
+                Frame::new()
+                    .inner_margin(style.spacing.button_padding)
+                    .apply_stroke_and_expansion_without_layout_shift(stroke, expansion)
+                    .total_margin()
+            };
+            let idle = room(w.inactive.bg_stroke, w.inactive.expansion);
+            for (state, visuals) in [
+                ("hovered", w.hovered),
+                ("pressed", w.active),
+                ("open", w.open),
+            ] {
+                assert_eq!(
+                    room(visuals.bg_stroke, visuals.expansion),
+                    idle,
+                    "{state} {theme:?}"
+                );
+            }
+            // A focused text field uses the selection stroke.
+            assert_eq!(
+                room(style.visuals.selection.stroke, w.active.expansion),
+                idle
+            );
+        }
+    }
 }

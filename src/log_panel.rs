@@ -29,16 +29,16 @@ fn copy_text(entries: &[Arc<Entry>]) -> String {
 
 impl LogPanel {
     pub fn show(&mut self, ui: &mut Ui) {
-        if !self.open {
-            return;
-        }
         let max_height = (ui.available_height() - 230.).max(146.);
+        let mut open = self.open;
+        // Slides up from the footer when opened and back down when closed.
         Panel::bottom("api_log")
             .resizable(true)
+            .drag_to_open(false)
             .size_range(146.0..=max_height)
             .default_size(246.)
             .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(Margin::symmetric(16, 10)))
-            .show(ui, |ui| {
+            .show_collapsible(ui, &mut open, |ui| {
                 let mut entries = self.log.snapshot();
                 ui.horizontal(|ui| {
                     ui.heading("API log");
@@ -96,6 +96,8 @@ impl LogPanel {
                         }
                     });
             });
+        // Dragging the panel below its minimum height closes it too.
+        self.open &= open;
     }
 }
 
