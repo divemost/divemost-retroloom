@@ -10,6 +10,10 @@ Retroloom prepares a ROM library or mounted KNULLI card from a desktop computer.
 
 [Download the sample library](docs/Retroloom-Sample.zip?raw=true) and extract the ZIP. In Retroloom, open the extracted `RetroLibrary` folder. You should see seven synthetic entries across five systems. Choose **GBA** and select **Astral Drift.gba** to check the artwork preview. The files are placeholders for browsing only. No account is needed.
 
+## Test filename lookup
+
+[Download the filename test library](docs/Retroloom-Filename-Test.zip?raw=true) and open the extracted `roms` folder separately. Its four real game titles are attached to text placeholders. Enable **Try filename if hashes miss** and use **Preview game** on one entry. This uses ScreenScraper quota. In alpha.1, the filename-only retry runs after a 404. A match is not guaranteed.
+
 ## Windows
 
 1. Open a successful [Windows alpha artifacts run](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml?query=branch%3Afeat%2Ffoundation) and download the Windows x64 artifact while signed into GitHub. Check that the Rust CI run for the same commit passed.
