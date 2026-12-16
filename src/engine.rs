@@ -777,24 +777,25 @@ fn skip(
     if settings.policy == Policy::Fill && !broken_media(dir, existing).is_empty() {
         return None;
     }
-    // A ScreenScraper marker (written by Retroloom or by EmulationStation's
-    // scraper) means the game was already looked up. Media-only runs ignore it.
-    let marked = !settings.media_only && existing.is_some_and(|f| f.contains_key(marker));
-    let done = marked
-        || existing.is_some_and(|fields| {
-            // Developer, publisher and players are often absent on ScreenScraper.
-            // Requiring them would query those games again on every Fill run.
-            let metadata_complete = settings.media_only
-                || ["name", "desc"]
-                    .iter()
-                    .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
-            metadata_complete
-                && settings.kinds.iter().all(|kind| {
-                    fields
-                        .get(kind.tag())
-                        .is_some_and(|path| contained(dir, path))
-                })
-        });
+    // Fill skips a game once its metadata is done and every selected media type
+    // is linked. A ScreenScraper marker (written by Retroloom or by
+    // EmulationStation's scraper) counts as done metadata, so a marked game is
+    // only looked up again to download a selected media type it lacks.
+    let done = existing.is_some_and(|fields| {
+        // Developer, publisher and players are often absent on ScreenScraper.
+        // Requiring them would query those games again on every Fill run.
+        let metadata_done = settings.media_only
+            || fields.contains_key(marker)
+            || ["name", "desc"]
+                .iter()
+                .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
+        metadata_done
+            && settings.kinds.iter().all(|kind| {
+                fields
+                    .get(kind.tag())
+                    .is_some_and(|path| contained(dir, path))
+            })
+    });
     ((existing.is_some() && settings.policy == Policy::Skip)
         || (settings.policy == Policy::Fill && done)
         || (settings.media_only && !settings.repair_cover && existing.is_none()))

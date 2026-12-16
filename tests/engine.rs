@@ -839,6 +839,62 @@ async fn fill_restores_deleted_media_of_scraped_games() {
     assert_eq!(fs::read(dir.join("images/a-thumb.png")).unwrap(), png);
 }
 
+#[tokio::test]
+async fn fill_adds_a_newly_selected_media_type_to_scraped_games() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir_all(dir.join("images")).unwrap();
+    fs::write(dir.join("a.gba"), b"abc").unwrap();
+    let png = include_bytes!("../packaging/retroloom.png");
+    fs::write(dir.join("images/a-thumb.png"), png).unwrap();
+    // Scraped earlier with only covers selected; there is no <video> at all.
+    let xml = r#"<gameList><game><path>./a.gba</path><name>Kept</name><desc>Story</desc><scrap name="ScreenScraper" date="20240101T000000"/><thumbnail>./images/a-thumb.png</thumbnail></game></gameList>"#;
+    fs::write(dir.join("gamelist.xml"), xml).unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let mut options = Options {
+        preview: false,
+        kinds: vec![MediaKind::Box2d],
+        ..Default::default()
+    };
+    let provider = Restorer(Default::default());
+    let summary = run(
+        d.path(),
+        &roms,
+        &provider,
+        &options,
+        &Control::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        provider.0.load(Ordering::Relaxed),
+        0,
+        "complete games aren't looked up"
+    );
+    assert_eq!(summary.skipped, 1);
+    // The owner ticks Video and presses Scrape: only the video is fetched.
+    options.kinds.push(MediaKind::Video);
+    let summary = run(
+        d.path(),
+        &roms,
+        &provider,
+        &options,
+        &Control::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(provider.0.load(Ordering::Relaxed), 1);
+    assert_eq!(summary.prepared, 1);
+    let saved = gamelist::read(&dir).unwrap().unwrap();
+    let a = &gamelist::index(&saved).unwrap()["./a.gba"];
+    assert_eq!(a["name"], "Kept");
+    assert_eq!(a["thumbnail"], "./images/a-thumb.png");
+    assert!(dir.join(&a["video"]).is_file());
+    assert_eq!(fs::read_dir(dir.join("images")).unwrap().count(), 1);
+}
+
 #[test]
 fn failed_cover_import_removes_only_the_file_it_added() {
     let tmp = tempfile::tempdir().unwrap();

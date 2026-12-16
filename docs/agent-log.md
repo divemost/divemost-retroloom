@@ -24,6 +24,23 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
+11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-16 · Claude · Scrape adds newly selected media to scraped games
+
+Branch `feat/foundation`. The owner scraped without Video, then ticked Video and found no way to download it ("i didnt turn on video and now that i did i dont know how to download it"). The old route was Media only plus Fill gaps. They asked: "pressing scrape should download the missing media, it should be simple. just one button to update/ scrape".
+
+- `engine::skip`: under Fill, a scrape marker now only counts as done metadata. A marked game is skipped only when every selected media type is also linked, so a newly ticked type is downloaded on the next plain Scrape. `prepare` already skips media types a game has, so existing images aren't downloaded again, and the merge only fills empty fields.
+- Trade-off: a game whose media type ScreenScraper doesn't offer (for example no video) is looked up on every Fill scrape while that type is selected. Each lookup uses one request of quota. If that becomes a problem, remember "provider has none" per game and media type (not done).
+- Media only stays as a setting; it is no longer needed for this.
+- New test `tests/engine.rs::fill_adds_a_newly_selected_media_type_to_scraped_games` (fails without the fix, checked): a complete marked game isn't looked up; after Video is selected, it is looked up once, only the video is downloaded and the name and cover stay.
+- README's Fill description is rewritten.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass (79 tests).
 
 ---
 
