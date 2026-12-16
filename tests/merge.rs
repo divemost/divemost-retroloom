@@ -117,3 +117,30 @@ fn unmatched_paths_shadow_the_same_rom() {
     assert!(!shadows(&paths[0], "./y.gba"));
     assert!(!shadows(&paths[0], "./ok.gba"));
 }
+
+#[test]
+fn catalogue_and_description_round_trip_without_transport_fields() {
+    let data = serde_json::json!({
+        "id":"45", "noms":[{"region":"us","text":"Cloud & Sky"}],
+        "synopsis":[{"langue":"en","text":"Pilot a ship <above> the clouds."}],
+        "familles":[{"noms":[{"langue":"en","text":"Clouds"}]}],
+        "classifications":[{"type":"PEGI","text":"7"}],
+        "rom":{"serial":"ABC-123","romsize":12345,"regions":{"regions_shortname":["eu","us"]}},
+        "styles":[{"text":"https://private.invalid"}],
+        "medias":[{"url":"private"}], "untrusted":{"text":"private"}
+    });
+    let entry = GameEntry {
+        rom: "cloud.gba".into(),
+        metadata: retroloom::metadata::normalize(&data, "nl", &["us"]),
+        ..Default::default()
+    };
+    let xml = merge("<gameList/>", &[entry], true).unwrap();
+    assert!(!xml.contains("private"));
+    let fields = &index(&xml).unwrap()["./cloud.gba"];
+    assert_eq!(fields["desc"], "Pilot a ship <above> the clouds.");
+    assert_eq!(fields["retroloom_regions"], "eu, us");
+    assert_eq!(fields["retroloom_serial"], "ABC-123");
+    assert_eq!(fields["retroloom_size"], "12345");
+    assert_eq!(fields["retroloom_families"], "Clouds");
+    assert_eq!(fields["retroloom_classifications"], "PEGI · 7");
+}

@@ -82,6 +82,8 @@ pub struct Options {
     pub matches: HashMap<PathBuf, String>,
     #[serde(skip)]
     pub preview: bool,
+    #[serde(skip)]
+    pub repair_cover: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -96,8 +98,73 @@ impl Default for Options {
             choices: HashMap::new(),
             matches: HashMap::new(),
             preview: true,
+            repair_cover: false,
         }
     }
+}
+
+impl Options {
+    /// A one-off repair must not change the user's normal batch settings.
+    pub fn cover_repair(&self) -> Self {
+        Self {
+            repair_cover: true,
+            media_only: true,
+            kinds: vec![MediaKind::Box2d],
+            policy: Policy::Replace,
+            preview: false,
+            ..self.clone()
+        }
+    }
+}
+
+/// Import only a cover. The same validated, collision-safe storage and checked
+/// XML publication as an online scrape are used for manually chosen images.
+pub fn import_cover(
+    root: &Path,
+    rom: &Rom,
+    bytes: &[u8],
+    ctl: &Control,
+) -> io::Result<Option<PathBuf>> {
+    let (dir, key) = location(root, rom)?;
+    let folder = dir.file_name().and_then(|f| f.to_str());
+    let before = gamelist::read(&dir)?;
+    let xml = before.as_deref().unwrap_or("<gameList/>");
+    let (index, unresolved) = gamelist::survey(xml, folder)?;
+    if !index.contains_key(&key) && unresolved.iter().any(|path| gamelist::shadows(path, &key)) {
+        return Err(io::Error::other(
+            "Resolve the unmatched game path before adding artwork.",
+        ));
+    }
+    let stem = rom
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("game");
+    roms::check_cancel(&ctl.stop)?;
+    let stored = media::store(&dir, &format!("{stem}-thumb"), bytes, false, &ctl.stop)
+        .map_err(|e| io::Error::other(format!("Cannot import this cover ({e:?})")))?;
+    let entry = GameEntry {
+        rom: key.clone(),
+        thumbnail: Some(stored.clone()),
+        ..Default::default()
+    };
+    let after = gamelist::merge_with(xml, folder, &[entry], |tag, _| tag == "thumbnail")?;
+    verify_cover(&after, folder, &key, &stored)?;
+    roms::check_cancel(&ctl.stop)?;
+    if after == xml {
+        return Ok(None);
+    }
+    gamelist::commit(&dir, before.as_deref(), &after)
+}
+
+fn verify_cover(xml: &str, folder: Option<&str>, key: &str, stored: &str) -> io::Result<()> {
+    let index = gamelist::index_in(xml, folder)?;
+    if index.get(key).and_then(|fields| fields.get("thumbnail")) != Some(&relative(stored)?) {
+        return Err(io::Error::other(
+            "Cannot safely change this game's cover reference.",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -189,7 +256,7 @@ pub fn contained(dir: &Path, key: &str) -> bool {
     path.is_file()
 }
 
-fn missing_file(dir: &Path, value: &str) -> bool {
+pub fn missing_file(dir: &Path, value: &str) -> bool {
     let Ok(key) = relative(value) else {
         return false;
     };
@@ -612,6 +679,11 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                 }
             }
         }
+        if opt.repair_cover && entry.thumbnail.is_none() {
+            return Err(Problem::Error(
+                "No cover saved. Try a local image or check the API log.".into(),
+            ));
+        }
         (self.send)(status(note));
         Ok(entry)
     }
@@ -655,7 +727,7 @@ fn skip(
         });
     ((existing.is_some() && settings.policy == Policy::Skip)
         || (settings.policy == Policy::Fill && done)
-        || (settings.media_only && existing.is_none()))
+        || (settings.media_only && !settings.repair_cover && existing.is_none()))
     .then_some(Skip::Policy)
 }
 
@@ -798,6 +870,13 @@ pub async fn run(
                 settings.policy == Policy::Replace
                     || (settings.kinds.iter().any(|k| k.tag() == tag) && missing_file(&dir, value))
             })?;
+            if settings.repair_cover {
+                for entry in &entries {
+                    if let Some(cover) = &entry.thumbnail {
+                        verify_cover(&after, folder, &entry.rom, cover)?;
+                    }
+                }
+            }
             if settings.preview {
                 (batch.send)(Event::Preview(dir.clone(), after));
             } else if !control.stopped() {

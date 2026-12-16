@@ -12,6 +12,7 @@ pub struct GameMetadata {
     pub release_date: Option<String>,
     /// 0 to 1, as EmulationStation stores it (ScreenScraper's 16/20 becomes `0.8`).
     pub rating: Option<String>,
+    pub catalogue: std::collections::BTreeMap<&'static str, String>,
 }
 
 fn string(value: Option<&Value>) -> Option<String> {
@@ -19,7 +20,11 @@ fn string(value: Option<&Value>) -> Option<String> {
         .as_str()
         .map(str::trim)
         .filter(|s| {
-            !s.is_empty() && s.len() <= 16384 && !s.to_ascii_lowercase().contains("password=")
+            !s.is_empty()
+                && s.len() <= 16384
+                && !["password=", "devid=", "ssid=", "://"]
+                    .iter()
+                    .any(|key| s.to_ascii_lowercase().contains(key))
         })
         .map(str::to_owned)
 }
@@ -105,6 +110,80 @@ fn rating(game: &Value) -> Option<String> {
     Some(format!("{}", value as f64 / 20.0))
 }
 
+/// Additional catalogue fields kept separate from firmware/user tags. Both the
+/// input keys and output tag names are fixed here. Never flatten an API object.
+pub const CATALOGUE: &[(&str, &str, &str)] = &[
+    ("retroloom_gameid", "ScreenScraper ID", "/id"),
+    ("retroloom_system", "Platform", "/systeme"),
+    ("retroloom_names", "Regional titles", "/noms"),
+    ("retroloom_dates", "Regional release dates", "/dates"),
+    ("retroloom_genres", "All genres", "/genres"),
+    ("retroloom_families", "Series", "/familles"),
+    ("retroloom_modes", "Game modes", "/modes"),
+    ("retroloom_themes", "Themes", "/themes"),
+    ("retroloom_styles", "Styles", "/styles"),
+    ("retroloom_controls", "Controls", "/controles"),
+    (
+        "retroloom_classifications",
+        "Age classifications",
+        "/classifications",
+    ),
+    ("retroloom_support", "Media format", "/support"),
+    ("retroloom_resolution", "Resolution", "/resolution"),
+    ("retroloom_rotation", "Rotation", "/rotation"),
+    ("retroloom_top", "Top game", "/topstaff"),
+    ("retroloom_romid", "ROM ID", "/rom/id"),
+    ("retroloom_rom", "Matched ROM", "/rom/romfilename"),
+    ("retroloom_size", "ROM size in bytes", "/rom/romsize"),
+    (
+        "retroloom_regions",
+        "Regions",
+        "/rom/regions/regions_shortname",
+    ),
+    (
+        "retroloom_languages",
+        "Languages",
+        "/rom/langues/langues_shortname",
+    ),
+    ("retroloom_serial", "Serial number", "/rom/serial"),
+    ("retroloom_version", "Version", "/rom/version"),
+    ("retroloom_revision", "Revision", "/rom/revision"),
+    ("retroloom_crc", "CRC32", "/rom/romcrc"),
+    ("retroloom_md5", "MD5", "/rom/rommd5"),
+    ("retroloom_sha1", "SHA-1", "/rom/romsha1"),
+];
+
+fn catalogue_field(value: &Value, language: &str) -> Option<String> {
+    let scalar = |v: &Value| string(Some(v)).or_else(|| v.as_number().map(ToString::to_string));
+    let entries = value
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+    let mut values = Vec::new();
+    let mut bytes = 0;
+    for v in entries.iter().take(128) {
+        let Some(text) = scalar(v)
+            .or_else(|| localized(v.get("noms"), "text", "langue", &[language, "en"]))
+            .or_else(|| any(v.get("noms"), "text"))
+            .or_else(|| v.get("text").and_then(scalar))
+        else {
+            continue;
+        };
+        let text = if let Some(prefix) = string(v.get("region").or_else(|| v.get("type"))) {
+            format!("{prefix} · {text}")
+        } else {
+            text
+        };
+        bytes += text.len() + 2;
+        if bytes > 8192 {
+            break;
+        }
+        if !values.contains(&text) {
+            values.push(text);
+        }
+    }
+    (!values.is_empty()).then(|| values.join(", "))
+}
+
 pub fn normalize(game: &Value, language: &str, regions: &[&str]) -> GameMetadata {
     GameMetadata {
         // ScreenScraper often stores the canonical title only under region "ss".
@@ -120,6 +199,12 @@ pub fn normalize(game: &Value, language: &str, regions: &[&str]) -> GameMetadata
             .or_else(|| any(game.get("dates"), "text"))
             .and_then(|d| es_date(&d)),
         rating: rating(game),
+        catalogue: CATALOGUE
+            .iter()
+            .filter_map(|&(tag, _, pointer)| {
+                Some((tag, catalogue_field(game.pointer(pointer)?, language)?))
+            })
+            .collect(),
     }
 }
 

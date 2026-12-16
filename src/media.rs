@@ -207,7 +207,7 @@ fn valid_mp4(data: &[u8]) -> bool {
     video && payload
 }
 
-fn validate(data: &[u8], video: bool) -> Result<MediaFormat, DownloadError> {
+pub fn validate(data: &[u8], video: bool) -> Result<MediaFormat, DownloadError> {
     if video {
         if data.len() <= 128 * 1024 * 1024 && valid_mp4(data) {
             return Ok(MediaFormat::Mp4);

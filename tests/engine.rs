@@ -648,3 +648,73 @@ async fn next_game_is_hashed_while_the_current_one_is_looked_up() {
     // Only the first game can still be hashing when its turn comes.
     assert!(hashing.iter().all(|name| name == "a.gba"), "{hashing:?}");
 }
+
+#[test]
+fn import_local_cover_preserves_metadata_and_backs_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("test.gba"), b"abc").unwrap();
+    let old = "<gameList><game><path>./test.gba</path><name>Test</name><desc>Story</desc><thumbnail>./missing.png</thumbnail><image>./keep.png</image></game></gameList>";
+    fs::write(dir.join("gamelist.xml"), old).unwrap();
+    let game = &roms::scan(tmp.path()).unwrap()[0];
+    let ctl = Control::default();
+    assert!(import_cover(tmp.path(), game, b"invalid", &ctl).is_err());
+    let backup = import_cover(
+        tmp.path(),
+        game,
+        include_bytes!("../packaging/retroloom.png"),
+        &ctl,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(fs::read_to_string(backup).unwrap(), old);
+    let doc = gamelist::read(&dir).unwrap().unwrap();
+    let data = &gamelist::index(&doc).unwrap()["./test.gba"];
+    assert_eq!(data["desc"], "Story");
+    assert_eq!(data["image"], "./keep.png");
+    assert!(dir.join(&data["thumbnail"]).is_file());
+}
+
+#[tokio::test]
+async fn repair_bypasses_scrape_marker_and_only_changes_cover() {
+    struct Covers;
+    impl Provider for Covers {
+        async fn game(&self, _: &str, _: &str, _: Option<&Fingerprint>) -> Result<Value, ApiError> {
+            Ok(
+                json!({"noms":[{"text":"Changed","region":"eu"}],"medias":[{"type":"box-2D","region":"eu","url":"cover"}]}),
+            )
+        }
+        async fn media(&self, url: &str, _: bool) -> Result<Vec<u8>, ApiError> {
+            assert_eq!(url, "cover");
+            Ok(include_bytes!("../packaging/retroloom.png").to_vec())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("test.gba"), b"abc").unwrap();
+    let xml = r#"<gameList><game><path>./test.gba</path><name>Original</name><desc>Keep</desc><image>./screen.png</image><scrap name="ScreenScraper" date="20210101T000000"/></game></gameList>"#;
+    fs::write(dir.join("gamelist.xml"), xml).unwrap();
+    let games = roms::scan(tmp.path()).unwrap();
+    let result = run(
+        tmp.path(),
+        &games,
+        &Covers,
+        &Options::default().cover_repair(),
+        &Control::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.systems_written, 1);
+    let doc = gamelist::read(&dir).unwrap().unwrap();
+    assert!(
+        doc.contains("Original")
+            && doc.contains("Keep")
+            && doc.contains("20210101T000000")
+            && doc.contains("./screen.png")
+            && doc.contains("test-thumb.png")
+            && !doc.contains("Changed")
+    );
+}

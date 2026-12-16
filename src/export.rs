@@ -129,6 +129,11 @@ pub fn render(entries: &[GameEntry]) -> io::Result<String> {
                 element(&mut xml, tag, value);
             }
         }
+        for &(tag, _, _) in crate::metadata::CATALOGUE {
+            if let Some(value) = game.metadata.catalogue.get(tag) {
+                element(&mut xml, tag, value);
+            }
+        }
         for (tag, value) in [
             ("image", &game.image),
             ("thumbnail", &game.thumbnail),
