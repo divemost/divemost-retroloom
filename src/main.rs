@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod instance;
 mod log_panel;
 use eframe::egui::*;
 use retroloom::{
@@ -959,6 +960,20 @@ impl eframe::App for Desktop {
 }
 
 fn main() -> eframe::Result {
+    let _instance = match instance::acquire() {
+        Ok(Some(file)) => file,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("Retroloom could not start")
+                .set_description(format!(
+                    "Cannot lock the settings directory. Check your user profile permissions.\n{e}"
+                ))
+                .show();
+            return Err(eframe::Error::AppCreation(Box::new(e)));
+        }
+    };
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../packaging/retroloom.png")).unwrap();
     let native = eframe::NativeOptions {
