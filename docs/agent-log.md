@@ -27,6 +27,16 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Windows CI green on alpha.4
+
+No code change. Codex's fix in `3fd2864` ("Generate Windows miniaudio bindings from the matching header") worked: **Rust CI** (run `49807563677`) and **Windows alpha artifacts** (run `49807563723`, which builds and silently installs the installer) both passed. The alpha.4 installer is the `Retroloom-Windows-x64-alpha` artifact of that run.
+
+The owner says Codex's UI rework is great and must not be touched. Agents should leave the UI alone unless the owner asks for a UI change.
+
+An uncommitted change to `src/engine.rs` was found in the owner's local checkout, of unknown origin. It splits `Skip::Policy` into `Listed`, `Scraped`, `Complete` and `Unlisted` with status texts, and makes Fill look up games with a broken media reference even when marked. The owner asked for it to be undone. It is kept in `git stash` as "Uncommitted Skip-reason change to src/engine.rs (undone on request)", not applied.
+
+---
+
 ## 2026-12-16 · Codex · Embedded MP4 previews and resizable details
 
 The first Windows Clippy step failed without a compiler annotation. Added a shared .github/cargo-check.sh wrapper for Clippy, tests and packaging to report diagnostics while preserving exit failures. The same strict checks and all 70 tests pass through the wrapper locally.
