@@ -69,7 +69,10 @@ fn games<'a>(doc: &'a Document<'a>, folder: Option<&str>) -> BTreeMap<String, No
 
 /// Raw `<path>` values of entries that can't be resolved for this folder.
 pub fn unresolved(xml: &str, folder: Option<&str>) -> io::Result<Vec<String>> {
-    let doc = parse(xml)?;
+    Ok(unresolved_in(&parse(xml)?, folder))
+}
+
+fn unresolved_in(doc: &Document, folder: Option<&str>) -> Vec<String> {
     let mut result = Vec::new();
     for node in doc
         .root_element()
@@ -86,7 +89,13 @@ pub fn unresolved(xml: &str, folder: Option<&str>) -> io::Result<Vec<String>> {
             result.extend(paths.into_iter().map(str::to_owned));
         }
     }
-    Ok(result)
+    result
+}
+
+/// [`index_in`] and [`unresolved`] from one parse.
+pub fn survey(xml: &str, folder: Option<&str>) -> io::Result<(Index, Vec<String>)> {
+    let doc = parse(xml)?;
+    Ok((index_doc(&doc, folder), unresolved_in(&doc, folder)))
 }
 
 /// Whether an unresolved path probably names the ROM with this key, judged by the
@@ -108,8 +117,11 @@ pub fn index(xml: &str) -> io::Result<Index> {
 
 /// Like [`index`], also resolving absolute paths that pass through `/roms/<folder>/`.
 pub fn index_in(xml: &str, folder: Option<&str>) -> io::Result<Index> {
-    let doc = parse(xml)?;
-    Ok(games(&doc, folder)
+    Ok(index_doc(&parse(xml)?, folder))
+}
+
+fn index_doc(doc: &Document, folder: Option<&str>) -> Index {
+    games(doc, folder)
         .into_iter()
         .map(|(key, n)| {
             let fields = n
@@ -128,7 +140,7 @@ pub fn index_in(xml: &str, folder: Option<&str>) -> io::Result<Index> {
                 .collect();
             (key, fields)
         })
-        .collect())
+        .collect()
 }
 
 pub fn merge(original: &str, entries: &[GameEntry], replace: bool) -> io::Result<String> {

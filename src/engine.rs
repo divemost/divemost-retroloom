@@ -4,7 +4,7 @@ use crate::{
     export::{self, GameEntry, relative},
     gamelist, media,
     metadata::{self, MediaKind},
-    roms::{self, Fingerprint, Rom, safe},
+    roms::{self, Candidate, Fingerprint, Rom, safe},
     screenscraper::{ApiError, Client, Credentials},
     systems::{self, Identity},
 };
@@ -13,7 +13,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -144,7 +147,18 @@ pub struct Summary {
     pub blocked: bool,
 }
 
+/// The system folder and `gamelist.xml` key of a ROM, checked against the file
+/// system: no links or reparse points on the way, and the ROM is a file.
 pub fn location(root: &Path, rom: &Rom) -> io::Result<(PathBuf, String)> {
+    let (dir, key) = locate(root, rom)?;
+    if !safe(root) || !contained(&dir, &key) {
+        return Err(io::Error::other("ROM must be inside a system folder"));
+    }
+    Ok((dir, key))
+}
+
+/// Like [`location`] from the path alone, for ROMs `roms::discover` just checked.
+pub fn locate(root: &Path, rom: &Rom) -> io::Result<(PathBuf, String)> {
     let bad = || io::Error::other("ROM must be inside a system folder");
     let path = rom.path.strip_prefix(root).map_err(|_| bad())?;
     let mut parts = path.components();
@@ -155,11 +169,7 @@ pub fn location(root: &Path, rom: &Rom) -> io::Result<(PathBuf, String)> {
     let name = parts.as_path().to_str().ok_or_else(bad)?;
     #[cfg(windows)]
     let name = &name.replace('\\', "/");
-    let key = relative(name)?;
-    if !safe(root) || !contained(&dir, &key) {
-        return Err(bad());
-    }
-    Ok((dir, key))
+    Ok((dir, relative(name)?))
 }
 
 pub fn contained(dir: &Path, key: &str) -> bool {
@@ -246,6 +256,53 @@ impl From<ApiError> for Problem {
     }
 }
 
+/// What a game's files say about it, worked out before any lookup.
+enum Local {
+    /// The file (or archive) hash and the candidate ROMs inside it.
+    Cartridge(Fingerprint, Vec<Candidate>),
+    Disc(discs::Plan),
+    /// Arcade sets are looked up by set name only.
+    Arcade,
+}
+
+fn read_local(rom: &Rom, stop: &AtomicBool) -> io::Result<Local> {
+    match systems::find(&rom.system).map(|s| s.identity) {
+        Some(Identity::Arcade) => Ok(Local::Arcade),
+        Some(Identity::Disc) => discs::plan(rom, stop).map(Local::Disc),
+        _ => roms::inspect(rom, stop)
+            .map(|(container, candidates)| Local::Cartridge(container, candidates)),
+    }
+}
+
+/// Hashing on a blocking thread, so the next game is read while the current one
+/// waits on ScreenScraper's request pacing. Dropping it stops the hashing.
+struct Prefetch {
+    task: tokio::task::JoinHandle<io::Result<Local>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Prefetch {
+    fn start(rom: &Rom) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (flag, rom) = (cancel.clone(), rom.clone());
+        let task = tokio::task::spawn_blocking(move || read_local(&rom, &flag));
+        Self { task, cancel }
+    }
+    async fn finish(mut self, control: &Control) -> Result<Local, Problem> {
+        match control.interruptible(&mut self.task).await {
+            None => Err(Problem::Error("Cancelled".into())),
+            Some(Ok(local)) => Ok(local?),
+            Some(Err(_)) => Err(Problem::Error("Could not read the ROM".into())),
+        }
+    }
+}
+
+impl Drop for Prefetch {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 struct Batch<'a, P, F> {
     provider: &'a P,
     settings: &'a Options,
@@ -255,14 +312,17 @@ struct Batch<'a, P, F> {
 }
 
 impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
-    /// Hash a cartridge ROM (or the chosen archive member) and look it up, falling
-    /// back to the archive hash and, when enabled, the filename.
-    async fn identify(&mut self, rom: &Rom) -> Result<(Value, bool, Option<PathBuf>), Problem> {
+    /// Look up a hashed cartridge ROM (or the chosen archive member), falling back
+    /// to the archive hash and, when enabled, the filename.
+    async fn identify(
+        &mut self,
+        rom: &Rom,
+        container: Fingerprint,
+        candidates: Vec<Candidate>,
+    ) -> Result<(Value, bool, Option<PathBuf>), Problem> {
         let opt = self.settings;
         let ctl = self.control;
         let status = |text: String| Event::Progress(rom.path.clone(), text);
-        (self.send)(status("Hashing…".into()));
-        let (container, candidates) = roms::inspect(rom, &ctl.stop)?;
         let candidate = if candidates.len() == 1 {
             &candidates[0]
         } else {
@@ -326,17 +386,16 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         Ok((data, by_name, duplicate))
     }
 
-    /// Hash a disc's data track or image where ScreenScraper indexes one, then fall
-    /// back to the disc or playlist name. Formats without such a hash (CHD, PBP,
-    /// CCD) go straight to the name, which is reported as a filename match.
+    /// Look up a disc by its data track or image hash where ScreenScraper indexes
+    /// one, then by the disc or playlist name. Formats without such a hash (CHD,
+    /// PBP, CCD) go straight to the name, which is reported as a filename match.
     async fn identify_disc(
         &mut self,
         rom: &Rom,
+        plan: discs::Plan,
     ) -> Result<(Value, bool, Option<PathBuf>), Problem> {
         let ctl = self.control;
         let provider = self.provider;
-        (self.send)(Event::Progress(rom.path.clone(), "Reading disc…".into()));
-        let plan = discs::plan(rom, &ctl.stop)?;
         let duplicate = plan
             .hash
             .as_ref()
@@ -372,31 +431,40 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         dir: &Path,
         key: String,
         existing: Option<&HashMap<String, String>>,
+        local: Prefetch,
     ) -> Result<GameEntry, Problem> {
         let opt = self.settings;
         let ctl = self.control;
         let status = |text: String| Event::Progress(rom.path.clone(), text);
-        let identity = systems::find(&rom.system).map(|s| s.identity);
-        let arcade = identity == Some(Identity::Arcade);
-        let disc = identity == Some(Identity::Disc);
-        let (data, by_name, duplicate) = if arcade {
-            // Arcade sets are identified by their canonical set name (`sf2.zip`).
-            let set = rom
-                .path
-                .file_name()
-                .and_then(|v| v.to_str())
-                .ok_or_else(|| Problem::Error("Invalid filename".into()))?;
-            (self.send)(status("Identifying arcade set…".into()));
-            ctl.log.note("Arcade set. Looking up the set name.");
-            let data = ctl
-                .interruptible(self.provider.game(&rom.system, set, None))
-                .await
-                .ok_or_else(|| Problem::Error("Cancelled".into()))??;
-            (data, false, None)
-        } else if disc {
-            self.identify_disc(rom).await?
-        } else {
-            self.identify(rom).await?
+        if !local.task.is_finished() {
+            let identity = systems::find(&rom.system).map(|s| s.identity);
+            (self.send)(status(match identity {
+                Some(Identity::Disc) => "Reading disc…".into(),
+                _ => "Hashing…".into(),
+            }));
+        }
+        let local = local.finish(ctl).await?;
+        let arcade = matches!(local, Local::Arcade);
+        let (data, by_name, duplicate) = match local {
+            Local::Arcade => {
+                // Arcade sets are identified by their canonical set name (`sf2.zip`).
+                let set = rom
+                    .path
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .ok_or_else(|| Problem::Error("Invalid filename".into()))?;
+                (self.send)(status("Identifying arcade set…".into()));
+                ctl.log.note("Arcade set. Looking up the set name.");
+                let data = ctl
+                    .interruptible(self.provider.game(&rom.system, set, None))
+                    .await
+                    .ok_or_else(|| Problem::Error("Cancelled".into()))??;
+                (data, false, None)
+            }
+            Local::Disc(plan) => self.identify_disc(rom, plan).await?,
+            Local::Cartridge(container, candidates) => {
+                self.identify(rom, container, candidates).await?
+            }
         };
         let regions: Vec<_> = opt
             .regions
@@ -549,6 +617,48 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Skip {
+    /// Listed under a path that can't be matched; scraping would duplicate it.
+    Shadowed,
+    Policy,
+}
+
+fn skip(
+    settings: &Options,
+    dir: &Path,
+    existing: Option<&HashMap<String, String>>,
+    unresolved: &[String],
+    key: &str,
+    marker: &str,
+) -> Option<Skip> {
+    if existing.is_none() && unresolved.iter().any(|p| gamelist::shadows(p, key)) {
+        return Some(Skip::Shadowed);
+    }
+    // A ScreenScraper marker (written by Retroloom or by EmulationStation's
+    // scraper) means the game was already looked up. Media-only runs ignore it.
+    let marked = !settings.media_only && existing.is_some_and(|f| f.contains_key(marker));
+    let done = marked
+        || existing.is_some_and(|fields| {
+            // Developer, publisher and players are often absent on ScreenScraper.
+            // Requiring them would query those games again on every Fill run.
+            let metadata_complete = settings.media_only
+                || ["name", "desc"]
+                    .iter()
+                    .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
+            metadata_complete
+                && settings.kinds.iter().all(|kind| {
+                    fields
+                        .get(kind.tag())
+                        .is_some_and(|path| contained(dir, path))
+                })
+        });
+    ((existing.is_some() && settings.policy == Policy::Skip)
+        || (settings.policy == Policy::Fill && done)
+        || (settings.media_only && existing.is_none()))
+    .then_some(Skip::Policy)
+}
+
 pub async fn run(
     root: &Path,
     roms: &[Rom],
@@ -576,10 +686,17 @@ pub async fn run(
         let before = gamelist::read(&dir)?;
         let xml = before.as_deref().unwrap_or("<gameList>\n</gameList>\n");
         let folder = dir.file_name().and_then(|f| f.to_str());
-        let index = gamelist::index_in(xml, folder)?;
-        let unresolved = gamelist::unresolved(xml, folder)?;
+        let (index, unresolved) = gamelist::survey(xml, folder)?;
         let mut entries = Vec::new();
-        for (rom, key) in items {
+        let marker = format!("scrap:{}", export::SCRAPER);
+        // Decide up front which games need a lookup, so the next one can be hashed early.
+        let skips: Vec<Option<Skip>> = items
+            .iter()
+            .map(|(_, key)| skip(settings, &dir, index.get(key), &unresolved, key, &marker))
+            .collect();
+        let mut upcoming = (0..items.len()).filter(|&k| skips[k].is_none()).peekable();
+        let mut next: Option<(usize, Prefetch)> = None;
+        for (k, (rom, key)) in items.iter().enumerate() {
             control.wait().await;
             if control.stopped() {
                 break;
@@ -590,8 +707,8 @@ pub async fn run(
                 roms.len(),
                 crate::screenscraper::system_id(&rom.system),
             );
-            let existing = index.get(&key);
-            if existing.is_none() && unresolved.iter().any(|p| gamelist::shadows(p, &key)) {
+            let existing = index.get(key);
+            if skips[k] == Some(Skip::Shadowed) {
                 control.log.warning(
                     "Listed under a path Retroloom can't match. Skipped to avoid a duplicate.",
                 );
@@ -602,29 +719,7 @@ pub async fn run(
                 ));
                 continue;
             }
-            // A ScreenScraper marker (written by Retroloom or by EmulationStation's
-            // scraper) means the game was already looked up. Media-only runs ignore it.
-            let marked = !settings.media_only
-                && existing.is_some_and(|f| f.contains_key(&format!("scrap:{}", export::SCRAPER)));
-            let done = marked
-                || existing.is_some_and(|fields| {
-                    // Developer, publisher and players are often absent on ScreenScraper.
-                    // Requiring them would query those games again on every Fill run.
-                    let metadata_complete = settings.media_only
-                        || ["name", "desc"]
-                            .iter()
-                            .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
-                    metadata_complete
-                        && settings.kinds.iter().all(|kind| {
-                            fields
-                                .get(kind.tag())
-                                .is_some_and(|path| contained(&dir, path))
-                        })
-                });
-            if (existing.is_some() && settings.policy == Policy::Skip)
-                || (settings.policy == Policy::Fill && done)
-                || (settings.media_only && existing.is_none())
-            {
+            if skips[k] == Some(Skip::Policy) {
                 control.log.note("Skipped by library policy.");
                 summary.skipped += 1;
                 (batch.send)(Event::Progress(
@@ -633,7 +728,16 @@ pub async fn run(
                 ));
                 continue;
             }
-            let result = batch.prepare(rom, &dir, key, existing).await;
+            let local = match next.take() {
+                Some((n, prefetch)) if n == k => prefetch,
+                _ => Prefetch::start(rom),
+            };
+            // Start reading the next game to look up while this one is online.
+            while upcoming.next_if(|&n| n <= k).is_some() {}
+            if let Some(&n) = upcoming.peek() {
+                next = Some((n, Prefetch::start(items[n].0)));
+            }
+            let result = batch.prepare(rom, &dir, key.clone(), existing, local).await;
             if control.stopped() {
                 break;
             }

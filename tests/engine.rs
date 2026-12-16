@@ -608,3 +608,43 @@ async fn completion_events_mark_games_then_their_system() {
         ["done a.wsc", "done b.wsc", "system wswanc"]
     );
 }
+
+/// Answers like `Mock` but slowly, as ScreenScraper's pacing does.
+struct Slow;
+impl Provider for Slow {
+    async fn game(&self, s: &str, n: &str, h: Option<&Fingerprint>) -> Result<Value, ApiError> {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        Mock.game(s, n, h).await
+    }
+    async fn media(&self, url: &str, video: bool) -> Result<Vec<u8>, ApiError> {
+        Mock.media(url, video).await
+    }
+}
+
+#[tokio::test]
+async fn next_game_is_hashed_while_the_current_one_is_looked_up() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    for name in ["a", "b", "c"] {
+        fs::write(dir.join(format!("{name}.gba")), b"abc").unwrap();
+    }
+    let roms = roms::scan(d.path()).unwrap();
+    let options = Options {
+        kinds: vec![],
+        ..Default::default()
+    };
+    let mut hashing = Vec::new();
+    let summary = run(d.path(), &roms, &Slow, &options, &Control::default(), |e| {
+        if let Event::Progress(path, text) = e
+            && text == "Hashing…"
+        {
+            hashing.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(summary.prepared, 3);
+    // Only the first game can still be hashing when its turn comes.
+    assert!(hashing.iter().all(|name| name == "a.gba"), "{hashing:?}");
+}

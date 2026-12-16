@@ -5,7 +5,7 @@ Keep provider, ROM scanning, media storage, export and UI separate. Never modify
 Use streaming CRC32, MD5 and SHA1 plus file size for identification; require manual confirmation for ambiguous matches.
 Preserve existing gamelist fields, use relative paths, stage writes and back up existing XML.
 Use OS credential storage; never log URLs containing credentials or raw API responses.
-Start with sequential API requests and enforce account quotas before adding concurrency.
+API requests stay sequential and paced by the account's quotas. Only local work overlaps them: while one game is looked up and its media downloaded, `engine::Prefetch` hashes the next game to look up on a blocking thread (dropping it cancels the hashing). Archives up to 64 MiB are read once into memory, then hashed and unpacked from there; larger ones are streamed twice. Scanning checks each path for links and reparse points once, in `roms::discover`, using what reading the directory returned. The library view then trusts those paths (`engine::locate`) and checks artwork containment only when a game is shown. The writer still re-checks every path (`engine::location`).
 Developer credentials must be issued by ScreenScraper; do not borrow or commit secrets.
 API reference: https://www.screenscraper.fr/webapi2.php
 Live API response validation is pending. See the desktop toolkit decision below.

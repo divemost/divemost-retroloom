@@ -214,12 +214,9 @@ impl MediaKind {
     }
 }
 
+/// The media URL for `kind`, by region preference, closest to `width` (0: any).
 /// URLs are untrusted provider data; validate origin and redirects before downloading.
 /// Do not log or persist raw URLs, which may contain credentials.
-pub fn select_media(game: &Value, kind: MediaKind, regions: &[&str]) -> Option<String> {
-    select_width(game, kind, regions, 0)
-}
-
 pub fn select_width(game: &Value, kind: MediaKind, regions: &[&str], width: u32) -> Option<String> {
     let entries = game.get("medias")?.as_array()?;
     for region in regions.iter().copied().chain(["wor", "ss", ""]) {
@@ -258,7 +255,7 @@ mod media_tests {
             {"type":"wheel-hd","region":"eu","url":"https://example.invalid/eu-hd"}
         ]});
         assert_eq!(
-            select_media(&game, MediaKind::Wheel, &["eu", "us"]).as_deref(),
+            select_width(&game, MediaKind::Wheel, &["eu", "us"], 0).as_deref(),
             Some("https://example.invalid/eu-hd")
         );
     }

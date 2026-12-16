@@ -176,40 +176,49 @@ pub fn search(row: &Row, query: &str) -> bool {
         .any(|v| v.to_lowercase().contains(query))
 }
 
-fn compare(a: &Row, b: &Row, field: Field) -> Option<Ordering> {
-    let (x, y) = (raw(a, field)?, raw(b, field)?);
+/// What a row sorts by: numbers for ratings and player counts, else lowercase text.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Number(u64),
+    Text(String),
+}
+
+fn key(row: &Row, field: Field) -> Option<Key> {
+    let value = raw(row, field)?;
     Some(match field {
-        Field::Rating => rating(x)?.partial_cmp(&rating(y)?)?,
-        // Dates sort as text; players numerically by their first number ("1-2").
-        Field::Players => {
-            let first = |v: &str| {
-                v.split(|c: char| !c.is_ascii_digit())
-                    .find(|s| !s.is_empty())
-                    .and_then(|s| s.parse::<u32>().ok())
-            };
-            first(x).cmp(&first(y))
-        }
-        _ => x.to_lowercase().cmp(&y.to_lowercase()),
+        Field::Rating => Key::Number((rating(value)? * 1_000_000.0).round() as u64),
+        // Players sort by their first number ("1-2" as 1); dates sort as text.
+        Field::Players => Key::Number(
+            value
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|s| !s.is_empty())
+                .and_then(|s| s.parse::<u64>().ok())
+                .map_or(0, |n| n + 1),
+        ),
+        _ => Key::Text(value.to_lowercase()),
     })
 }
 
 /// Sort `indices` by `field`. Rows without a value come last in either direction;
-/// ties keep filename order.
+/// ties keep filename order. Each row's key is worked out once.
 pub fn sort(indices: &mut [usize], rows: &[Row], field: Field, descending: bool) {
-    indices.sort_by(|&a, &b| {
-        let (ra, rb) = (&rows[a], &rows[b]);
-        let has = |r: &Row| raw(r, field).is_some();
-        let order = match (has(ra), has(rb)) {
-            (true, false) => return Ordering::Less,
-            (false, true) => return Ordering::Greater,
-            (false, false) => Ordering::Equal,
-            (true, true) => {
-                let order = compare(ra, rb, field).unwrap_or(Ordering::Equal);
-                if descending { order.reverse() } else { order }
-            }
-        };
-        order.then_with(|| ra.filename.to_lowercase().cmp(&rb.filename.to_lowercase()))
+    let mut keyed: Vec<_> = indices
+        .iter()
+        .map(|&i| (key(&rows[i], field), rows[i].filename.to_lowercase(), i))
+        .collect();
+    keyed.sort_by(|(a, file_a, _), (b, file_b, _)| {
+        match (a, b) {
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+            (Some(a), Some(b)) if descending => b.cmp(a),
+            (Some(a), Some(b)) => a.cmp(b),
+        }
+        .then_with(|| file_a.cmp(file_b))
     });
+    for (slot, (_, _, i)) in indices.iter_mut().zip(keyed) {
+        *slot = i;
+    }
 }
 
 #[cfg(test)]
@@ -225,7 +234,8 @@ mod tests {
             },
             filename: file.into(),
             title: String::new(),
-            image: None,
+            art: Vec::new(),
+            ticked: false,
             meta: meta.iter().map(|(k, v)| (*k, v.to_string())).collect(),
         }
     }

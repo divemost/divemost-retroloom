@@ -95,7 +95,10 @@ struct Row {
     rom: Rom,
     filename: String,
     title: String,
-    image: Option<PathBuf>,
+    /// Artwork references from `gamelist.xml`, best first. Checked only when shown.
+    art: Vec<String>,
+    /// Ticked for "Scrape selected". Kept across rescans by path.
+    ticked: bool,
     /// Scraped `gamelist.xml` fields by tag (see `library_view::TAGS`).
     meta: HashMap<&'static str, String>,
 }
@@ -135,10 +138,10 @@ struct Desktop {
     progress: HashMap<PathBuf, RowState>,
     current: Option<PathBuf>,
     previewing: bool,
-    /// Games ticked for "Scrape selected", by path so they survive sorting and filtering.
-    picked: HashSet<PathBuf>,
-    /// Where a Shift-click range starts.
-    anchor: Option<PathBuf>,
+    /// Where a Shift-click range starts (a row index).
+    anchor: Option<usize>,
+    /// Games per system for the sidebar, counted once per scan.
+    systems: Vec<(String, usize)>,
     filter: Option<(Field, Option<String>)>,
     /// Bumped whenever `rows` is replaced, so the cached view knows to rebuild.
     generation: u64,
@@ -177,7 +180,8 @@ fn library(
     let mut index = gamelist::Index::new();
     for rom in roms {
         roms::check_cancel(&ctl.stop).map_err(|e| e.to_string())?;
-        let (dir, key) = engine::location(&root, &rom).map_err(|e| e.to_string())?;
+        // `discover` just checked these paths, so skip the per-file checks here.
+        let (dir, key) = engine::locate(&root, &rom).map_err(|e| e.to_string())?;
         if dir != last {
             let folder = dir.file_name().and_then(|f| f.to_str());
             index = gamelist::read(&dir)
@@ -195,14 +199,14 @@ fn library(
             .and_then(|m| m.get("name"))
             .cloned()
             .unwrap_or_default();
-        let image = fields
-            .and_then(|m| {
+        let art = fields
+            .map(|m| {
                 ["thumbnail", "image", "boxart", "marquee"]
                     .iter()
-                    .filter_map(|k| m.get(*k))
-                    .find(|p| engine::contained(&dir, p))
+                    .filter_map(|k| m.get(*k).filter(|p| !p.is_empty()).cloned())
+                    .collect()
             })
-            .map(|p| dir.join(p));
+            .unwrap_or_default();
         let meta = fields
             .map(|m| {
                 library_view::TAGS
@@ -215,8 +219,9 @@ fn library(
             rom,
             filename: key[2..].to_string(),
             title,
-            image,
+            art,
             meta,
+            ticked: false,
         });
     }
     Ok((root, rows))
@@ -264,6 +269,14 @@ fn tick_box(ui: &Ui, rect: Rect, state: Option<bool>) {
 
 fn plural(n: usize) -> &'static str {
     if n == 1 { "game" } else { "games" }
+}
+
+/// The first artwork file of a row that exists inside its system folder.
+fn artwork(root: &std::path::Path, rom: &Rom, art: &[String]) -> Option<PathBuf> {
+    let (dir, _) = engine::locate(root, rom).ok()?;
+    art.iter()
+        .find(|key| engine::contained(&dir, key))
+        .map(|key| dir.join(key))
 }
 
 fn saved_account(ctl: &Control) -> Result<(Credentials, Client), String> {
@@ -416,9 +429,17 @@ impl Desktop {
         self.view = view;
         self.view_key = Some(key);
     }
+    fn ticked(&self) -> usize {
+        self.rows.iter().filter(|r| r.ticked).count()
+    }
+    fn untick_all(&mut self) {
+        for row in &mut self.rows {
+            row.ticked = false;
+        }
+    }
     /// The ticked games and what you can do with them, above the game details.
     fn selection_summary(&mut self, ui: &mut Ui, chosen: &[usize], ready: bool) {
-        let hidden = self.picked.len().saturating_sub(chosen.len());
+        let hidden = self.ticked().saturating_sub(chosen.len());
         let mut action = None;
         Frame::new()
             .fill(ACCENT.gamma_multiply(0.12))
@@ -479,7 +500,7 @@ impl Desktop {
                     )
                     .clicked()
                 {
-                    self.picked.clear();
+                    self.untick_all();
                 }
             });
         ui.add_space(16.);
@@ -495,10 +516,15 @@ impl Desktop {
     fn select(&mut self, i: usize) {
         self.selected = Some(i);
         self.texture = None;
-        if let Some(path) = self.rows[i].image.clone() {
+        let row = &self.rows[i];
+        if !row.art.is_empty() {
             let text = self.info.clone();
-            let rom = self.rows[i].rom.path.clone();
+            let (root, rom, art) = (self.root.clone(), row.rom.clone(), row.art.clone());
             self.start("Loading artwork…", move |tx, _| {
+                let Some(path) = artwork(&root, &rom, &art) else {
+                    return Ok(text);
+                };
+                let rom = rom.path;
                 let mut data = Vec::new();
                 std::fs::File::open(path)
                     .and_then(|f| f.take(16 * 1024 * 1024 + 1).read_to_end(&mut data))
@@ -521,7 +547,7 @@ impl Desktop {
     fn poll(&mut self, ctx: &Context) {
         while let Some(rx) = &self.job {
             match rx.try_recv() {
-                Ok(Message::Library(root, rows)) => {
+                Ok(Message::Library(root, mut rows)) => {
                     if self.root != root {
                         self.status.clear();
                         self.errors.clear();
@@ -532,15 +558,31 @@ impl Desktop {
                         self.system.clear();
                         self.query.clear();
                         self.filter = None;
-                        self.picked.clear();
-                        self.anchor = None;
+                    } else {
+                        let ticked: HashSet<&PathBuf> = self
+                            .rows
+                            .iter()
+                            .filter(|r| r.ticked)
+                            .map(|r| &r.rom.path)
+                            .collect();
+                        if !ticked.is_empty() {
+                            for row in &mut rows {
+                                row.ticked = ticked.contains(&row.rom.path);
+                            }
+                        }
                     }
+                    let mut systems = BTreeMap::new();
+                    for row in &rows {
+                        *systems.entry(row.rom.system.as_str()).or_insert(0) += 1;
+                    }
+                    self.systems = systems
+                        .into_iter()
+                        .map(|(s, n)| (s.to_owned(), n))
+                        .collect();
                     self.root = root;
                     self.rows = rows;
+                    self.anchor = None;
                     self.generation += 1;
-                    let present: HashSet<&PathBuf> =
-                        self.rows.iter().map(|r| &r.rom.path).collect();
-                    self.picked.retain(|p| present.contains(p));
                     self.selected = None;
                     self.texture = None;
                 }
@@ -840,18 +882,19 @@ impl eframe::App for Desktop {
                 )
             });
             if all {
-                self.picked
-                    .extend(indices.iter().map(|&i| self.rows[i].rom.path.clone()));
+                for &i in &indices {
+                    self.rows[i].ticked = true;
+                }
             }
             if escape {
-                self.picked.clear();
+                self.untick_all();
             }
         }
         // Ticked games that are currently visible: what "Scrape selected" acts on.
         let chosen: Vec<usize> = indices
             .iter()
             .copied()
-            .filter(|&i| self.picked.contains(&self.rows[i].rom.path))
+            .filter(|&i| self.rows[i].ticked)
             .collect();
         Panel::top("tools")
             .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(12))
@@ -960,13 +1003,9 @@ impl eframe::App for Desktop {
                 .show(ui, |ui| {
                     ui.heading("Systems");
                     ui.add_space(8.);
-                    let mut counts = BTreeMap::new();
-                    for row in &self.rows {
-                        *counts.entry(row.rom.system.clone()).or_insert(0usize) += 1;
-                    }
                     ScrollArea::vertical().show(ui, |ui| {
-                        for (system, n) in
-                            std::iter::once((String::new(), self.rows.len())).chain(counts)
+                        for (system, n) in std::iter::once((String::new(), self.rows.len()))
+                            .chain(self.systems.iter().cloned())
                         {
                             let name = if system.is_empty() {
                                 "All games".into()
@@ -1016,10 +1055,10 @@ impl eframe::App for Desktop {
                                         );
                                     } else {
                                         ui.add_space(62.);
-                                        ui.weak(match (&r.image, busy) {
-                                            (None, _) => "No artwork yet",
-                                            (Some(_), true) => "Loading artwork…",
-                                            (Some(_), false) => "Artwork can't be shown",
+                                        ui.weak(match (r.art.is_empty(), busy) {
+                                            (true, _) => "No artwork yet",
+                                            (false, true) => "Loading artwork…",
+                                            (false, false) => "Artwork can't be shown",
                                         });
                                     }
                                 });
@@ -1222,7 +1261,7 @@ impl eframe::App for Desktop {
                     {
                         confirm = Some(games(&failed))
                     }
-                    if !self.picked.is_empty() {
+                    if self.ticked() > 0 {
                         clear_picks = ui.button("Clear selection").on_hover_text("Esc").clicked();
                     }
                 });
@@ -1358,13 +1397,9 @@ impl eframe::App for Desktop {
                     WidgetInfo::selected(Role::CheckBox, true, all_state == Some(true), "Tick all")
                 });
                 if toggle_all.clicked() {
-                    if all_state == Some(true) {
-                        for &i in &indices {
-                            self.picked.remove(&self.rows[i].rom.path);
-                        }
-                    } else {
-                        self.picked
-                            .extend(indices.iter().map(|&i| self.rows[i].rom.path.clone()));
+                    let tick = all_state != Some(true);
+                    for &i in &indices {
+                        self.rows[i].ticked = tick;
                     }
                 }
                 let mut sort_by = None;
@@ -1442,7 +1477,7 @@ impl eframe::App for Desktop {
                             let row = &self.rows[i];
                             let path = &row.rom.path;
                             let selected = self.selected == Some(i);
-                            let ticked = self.picked.contains(path);
+                            let ticked = row.ticked;
                             let (rect, response) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), ROW),
                                 Sense::click(),
@@ -1536,38 +1571,27 @@ impl eframe::App for Desktop {
                 // a plain click shows the game's details.
                 if let Some((i, on_box)) = clicked {
                     let modifiers = ui.input(|i| i.modifiers);
-                    let path = self.rows[i].rom.path.clone();
-                    let range =
-                        self.anchor
-                            .as_ref()
-                            .filter(|_| modifiers.shift)
-                            .and_then(|anchor| {
-                                let a = indices
-                                    .iter()
-                                    .position(|&j| &self.rows[j].rom.path == anchor)?;
-                                let b = indices.iter().position(|&j| j == i)?;
-                                Some(a.min(b)..=a.max(b))
-                            });
+                    let range = self.anchor.filter(|_| modifiers.shift).and_then(|anchor| {
+                        let a = indices.iter().position(|&j| j == anchor)?;
+                        let b = indices.iter().position(|&j| j == i)?;
+                        Some(a.min(b)..=a.max(b))
+                    });
                     if let Some(range) = range {
-                        self.picked.extend(
-                            indices[range]
-                                .iter()
-                                .map(|&j| self.rows[j].rom.path.clone()),
-                        );
-                    } else if on_box || modifiers.command {
-                        if !self.picked.remove(&path) {
-                            self.picked.insert(path.clone());
+                        for &j in &indices[range] {
+                            self.rows[j].ticked = true;
                         }
-                        self.anchor = Some(path);
+                    } else if on_box || modifiers.command {
+                        self.rows[i].ticked = !self.rows[i].ticked;
+                        self.anchor = Some(i);
                     } else {
-                        self.anchor = Some(path);
+                        self.anchor = Some(i);
                         if ready {
                             self.select(i)
                         }
                     }
                 }
                 if clear_picks {
-                    self.picked.clear();
+                    self.untick_all();
                 }
                 if let Some(games) = preview {
                     self.scrape(games, true)
@@ -1732,8 +1756,14 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Test");
         assert_eq!(
-            rows[0].image.as_deref(),
-            Some(dir.join("box.png").as_path())
+            artwork(&d.path().join("roms"), &rows[0].rom, &rows[0].art),
+            Some(dir.join("box.png"))
+        );
+        // A reference to a missing file falls through to the next one.
+        let art = ["./missing.png".to_owned(), "./box.png".to_owned()];
+        assert_eq!(
+            artwork(&d.path().join("roms"), &rows[0].rom, &art),
+            Some(dir.join("box.png"))
         );
     }
 }

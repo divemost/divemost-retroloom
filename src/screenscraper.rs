@@ -61,7 +61,6 @@ pub enum ApiError {
     InvalidResponse(&'static str),
     NotFound,
     UnsupportedSystem,
-    Ambiguous,
 }
 
 impl std::fmt::Display for ApiError {
@@ -76,7 +75,6 @@ impl std::fmt::Display for ApiError {
             Self::InvalidResponse(reason) => reason,
             Self::NotFound => "No matching game.",
             Self::UnsupportedSystem => "Unsupported system.",
-            Self::Ambiguous => "More than one provider match.",
         })
     }
 }
@@ -281,20 +279,6 @@ impl Client {
         }
     }
 
-    pub async fn lookup(
-        &self,
-        c: &Credentials,
-        system: &str,
-        filename: &str,
-        hash: &Fingerprint,
-    ) -> Result<Value, ApiError> {
-        let game = self.find(c, system, filename, Some(hash)).await?;
-        if game.is_array() {
-            Err(ApiError::Ambiguous)
-        } else {
-            Ok(game)
-        }
-    }
     pub async fn find(
         &self,
         c: &Credentials,

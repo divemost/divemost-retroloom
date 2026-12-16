@@ -19,11 +19,47 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
    - A PBP's `DISC_ID` (PARAM.SFO) could be sent as `serialnum`, and the CHD header SHA1 might match.
 4. **Systems not mapped yet.** naomi/naomi2 (lst, bin, dat), cps1/cps2/cps3 (not confirmed to exist in KNULLI's `es_systems.yml`), Atari 8-bit disk formats under atari5200, MSX disk images, and the rest of KNULLI's systems.
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
-6. **Speed.** Media downloads wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
+6. **Speed.** Hashing now overlaps lookups and archives are read once (see "Optimisation pass"); nobody has timed it on a real SMB share yet. Media downloads still wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
 8. **Check the UI refresh visually.** The status icons, list/details refresh and the sort/filter/tick controls were built without a display (no X, Wayland or screenshot tool on the agent machine), so they haven't been seen rendered. The owner should share screenshots in dark and light themes, idle and mid-scrape. `docs/library.png` also predates the refresh.
 9. **DESIGN.md.** There is none. The owner's global instructions ask to offer documenting the existing design system with Impeccable (`/impeccable document`).
 10. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Optimisation pass: overlap hashing, read archives once, leaner scans and UI
+
+Branch `feat/foundation`. Committed as "Overlap hashing with lookups, read archives once and trim scan and UI work". The owner asked for a review of the whole codebase and optimisation, rewriting parts where it helps. API pacing (Open item 6) is deliberately unchanged.
+
+### Changes
+
+- **Hashing overlaps the network** (`src/engine.rs`). `Local` (cartridge hash and candidates, disc plan, or arcade) is worked out by `read_local` on a blocking thread through `Prefetch`.
+  - While game N is looked up and its media downloaded, game N+1 is hashed. Skip decisions now come first, from `skip()`, which returns `Skip::Shadowed` or `Skip::Policy` with the same rules as before, so only games that need a lookup are prefetched.
+  - `Batch::identify` and `identify_disc` take the precomputed result. "Hashing…" or "Reading disc…" shows only if the hash isn't ready yet.
+  - Dropping a `Prefetch` (cancel, provider stop, end of a system) sets its own cancel flag, so the hashing stops at the next 1 MiB chunk.
+  - This saves the most over SMB shares and slow card readers, where hashing a ROM can take seconds.
+- **Archives are read once** (`src/roms.rs`, `src/archives.rs`). ZIP, 7z and gz up to 64 MiB are read into memory (in cancellable chunks), then hashed and unpacked from memory. Before, the whole file was read twice: once for the container hash and once to unpack. Larger archives are still streamed twice. `archives::members` and `gzip` take any reader. The hash buffer grew from 64 KiB on the stack to 1 MiB.
+- **Leaner scans.**
+  - `roms::discover` checks entries with `plain()`, which uses the file type from reading the directory (and the cached metadata on Windows) instead of an extra `symlink_metadata` call per entry.
+  - `library()` uses the new `engine::locate` (path only) instead of `location`, which re-checked every path component.
+  - Artwork references are kept as `Row.art` and checked for containment by `artwork()` only when a game is selected. A missing file still falls through to the next reference.
+  - `engine::run` still uses the checked `location`.
+- **One gamelist parse per system in the engine.** The new `gamelist::survey` returns the index and the unresolved paths from one parse.
+- **UI per-frame work.**
+  - Ticks are `Row.ticked` (carried over by path on rescans) instead of a `HashSet<PathBuf>` hashed for every visible row each frame. The Shift-click anchor is a row index.
+  - Sidebar system counts are computed once per scan (`Desktop.systems`) instead of a `BTreeMap` of cloned strings each frame.
+  - `library_view::sort` computes each row's key once (lowercase text, or numbers for rating and players) instead of lowercasing both strings on every comparison. Unparsable ratings now sort with the missing ones; they already displayed as "Not scraped".
+- **Dead code removed.** `src/workflow.rs` (an older headless API used only by its own test), `Client::lookup`, `ApiError::Ambiguous` and `metadata::select_media`. Its test now uses `select_width`.
+- **Docs.** `docs/architecture.md` describes the overlap, the in-memory archives and where paths are checked.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 59 tests.
+- New: `tests/engine.rs::next_game_is_hashed_while_the_current_one_is_looked_up`. It fails with the prefetch disabled; that was checked.
+- New: `roms::identification_tests::archives_hash_the_same_from_memory_or_disk`, which compares the in-memory and streamed paths for ZIP and gz, and checks cancellation.
+- Removed with `workflow.rs`: `cancelled_batch_does_not_call_provider`.
+
+The Windows-only branch of `plain()` (reparse attribute through walkdir's cached metadata) compiles only on Windows, so CI's Windows job is its check. No speed measurements on a real SMB share yet (Open item 6).
 
 ---
 

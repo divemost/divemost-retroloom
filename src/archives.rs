@@ -18,7 +18,9 @@ pub(crate) fn supported(name: &str, exts: &[&str]) -> bool {
 }
 
 pub fn zip_members(path: &Path, exts: &[&str]) -> io::Result<Vec<(String, Fingerprint)>> {
-    members(path, exts, false, &AtomicBool::new(false))
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    members(file, len, exts, false, &AtomicBool::new(false))
 }
 
 fn invalid() -> io::Error {
@@ -27,8 +29,8 @@ fn invalid() -> io::Error {
 
 // Bound the central directory before the ZIP parser allocates its entry table.
 // Cartridge libraries don't need split archives or ZIP64.
-fn check_directory(file: &mut File) -> io::Result<()> {
-    let size = file.metadata()?.len().min(65557);
+fn check_directory(file: &mut (impl Read + Seek), len: u64) -> io::Result<()> {
+    let size = len.min(65557);
     file.seek(SeekFrom::End(-(size as i64)))?;
     let mut tail = vec![0; size as usize];
     file.read_exact(&mut tail)?;
@@ -50,14 +52,16 @@ fn check_directory(file: &mut File) -> io::Result<()> {
     file.rewind()
 }
 
-pub(crate) fn members(
-    path: &Path,
+/// Hash the supported members of a ZIP or 7z archive read from `file` (`len` bytes),
+/// which may be the open file or the archive already loaded into memory.
+pub(crate) fn members<R: Read + Seek>(
+    mut file: R,
+    len: u64,
     exts: &[&str],
     seven: bool,
     stop: &AtomicBool,
 ) -> io::Result<Vec<(String, Fingerprint)>> {
-    let mut file = File::open(path)?;
-    if file.metadata()?.len() > MAX_BYTES {
+    if len > MAX_BYTES {
         return Err(invalid());
     }
     let mut remaining = MAX_BYTES;
@@ -120,7 +124,7 @@ pub(crate) fn members(
             })
             .map_err(|_| invalid())?;
     } else {
-        check_directory(&mut file)?;
+        check_directory(&mut file, len)?;
         let mut archive = zip::ZipArchive::new(file).map_err(|_| invalid())?;
         if archive.len() > MAX_ENTRIES {
             return Err(invalid());
@@ -140,10 +144,11 @@ pub(crate) fn members(
 }
 
 pub fn gzip_fingerprint(path: &Path) -> io::Result<Fingerprint> {
-    gzip(path, &AtomicBool::new(false))
+    gzip(BufReader::new(File::open(path)?), &AtomicBool::new(false))
 }
-pub(crate) fn gzip(path: &Path, stop: &AtomicBool) -> io::Result<Fingerprint> {
-    let mut decoder = flate2::bufread::GzDecoder::new(BufReader::new(File::open(path)?));
+/// Hash the decompressed contents of a gzip stream, rejecting trailing data.
+pub(crate) fn gzip(source: impl io::BufRead, stop: &AtomicBool) -> io::Result<Fingerprint> {
+    let mut decoder = flate2::bufread::GzDecoder::new(source);
     let hash = fingerprint_reader(&mut decoder, MAX_BYTES, stop)?;
     if decoder.into_inner().read(&mut [0])? != 0 {
         return Err(invalid());

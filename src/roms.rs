@@ -41,6 +41,23 @@ pub fn safe(path: &Path) -> bool {
     })
 }
 
+/// [`safe`] for a directory entry, from what reading the directory already
+/// returned: no extra file system call per entry (Windows included).
+fn plain(entry: &walkdir::DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if !entry
+            .metadata()
+            .is_ok_and(|m| m.file_attributes() & 0x400 == 0)
+        {
+            return false;
+        }
+    }
+    let kind = entry.file_type();
+    kind.is_file() || kind.is_dir()
+}
+
 pub fn discover(
     root: &Path,
     aliases: &BTreeMap<String, String>,
@@ -64,7 +81,7 @@ pub fn discover(
         for item in walkdir::WalkDir::new(entry.path())
             .max_depth(32)
             .into_iter()
-            .filter_entry(|e| safe(e.path()) && !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_entry(|e| plain(e) && !e.file_name().to_string_lossy().starts_with('.'))
         {
             check_cancel(stop)?;
             let item = item?;
@@ -102,6 +119,28 @@ pub fn fingerprint(path: &Path) -> io::Result<Fingerprint> {
     fingerprint_reader(file, u64::MAX, &AtomicBool::new(false))
 }
 
+const CHUNK: usize = 1024 * 1024;
+/// Archives up to this size are read once into memory, then hashed and unpacked
+/// from there, instead of being read from disk twice.
+const IN_MEMORY: u64 = 64 * 1024 * 1024;
+
+/// Read `file` (`len` bytes) into memory in chunks, checking for cancellation.
+fn read_all(mut file: impl Read, len: u64, stop: &AtomicBool) -> io::Result<Vec<u8>> {
+    let mut data = Vec::with_capacity(len as usize);
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        check_cancel(stop)?;
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(data);
+        }
+        if (data.len() + n) as u64 > len {
+            return Err(io::Error::other("ROM changed while reading"));
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+}
+
 pub(crate) fn fingerprint_reader(
     mut file: impl Read,
     limit: u64,
@@ -111,7 +150,8 @@ pub(crate) fn fingerprint_reader(
     let mut md5 = Md5::new();
     let mut sha1 = Sha1::new();
     let mut size = 0u64;
-    let mut buf = [0u8; 65536];
+    // Large reads keep network shares (SMB) and SD card readers busy.
+    let mut buf = vec![0u8; CHUNK];
     loop {
         check_cancel(stop)?;
         let n = file.read(&mut buf)?;
@@ -167,6 +207,9 @@ mod tests {
     }
 }
 
+trait ReadSeek: Read + io::Seek {}
+impl<T: Read + io::Seek> ReadSeek for T {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub member: Option<String>,
@@ -179,6 +222,14 @@ pub fn identify(rom: &Rom) -> io::Result<Vec<Candidate>> {
 }
 
 pub fn inspect(rom: &Rom, stop: &AtomicBool) -> io::Result<(Fingerprint, Vec<Candidate>)> {
+    inspect_with(rom, stop, IN_MEMORY)
+}
+
+fn inspect_with(
+    rom: &Rom,
+    stop: &AtomicBool,
+    in_memory: u64,
+) -> io::Result<(Fingerprint, Vec<Candidate>)> {
     use crate::archives;
     let ext = rom
         .path
@@ -196,45 +247,49 @@ pub fn inspect(rom: &Rom, stop: &AtomicBool) -> io::Result<(Fingerprint, Vec<Can
         return Err(io::Error::other("Unsafe ROM path"));
     }
     let file = File::open(&rom.path)?;
-    if file.metadata()?.len() > archives::MAX_BYTES {
+    let len = file.metadata()?.len();
+    if len > archives::MAX_BYTES {
         return Err(io::Error::other("ROM exceeds 512 MiB"));
     }
-    let container = fingerprint_reader(file, archives::MAX_BYTES, stop)?;
     let internal = profile.extensions;
     // Arcade sets are identified by name. Their archive is the game, not a wrapper.
-    let members = match ext.as_str() {
-        _ if profile.identity == Identity::Arcade => {
-            return Ok((
-                container.clone(),
-                vec![Candidate {
-                    member: None,
-                    fingerprint: container,
-                }],
-            ));
+    let archive =
+        profile.identity != Identity::Arcade && matches!(ext.as_str(), "zip" | "7z" | "gz");
+    if !archive {
+        let container = fingerprint_reader(file, archives::MAX_BYTES, stop)?;
+        return Ok((
+            container.clone(),
+            vec![Candidate {
+                member: None,
+                fingerprint: container,
+            }],
+        ));
+    }
+    let gz_name = rom
+        .path
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default();
+    if ext == "gz" && !archives::supported(gz_name, internal) {
+        return Err(io::Error::other(
+            "Use a supported inner extension before .gz",
+        ));
+    }
+    let unpack = |source: &mut dyn ReadSeek| -> io::Result<Vec<(String, Fingerprint)>> {
+        if ext == "gz" {
+            let hash = archives::gzip(io::BufReader::new(source), stop)?;
+            Ok(vec![(gz_name.to_owned(), hash)])
+        } else {
+            archives::members(source, len, internal, ext == "7z", stop)
         }
-        "zip" | "7z" => archives::members(&rom.path, internal, ext == "7z", stop)?,
-        "gz" => {
-            let name = rom
-                .path
-                .file_stem()
-                .and_then(|v| v.to_str())
-                .unwrap_or_default();
-            if !archives::supported(name, internal) {
-                return Err(io::Error::other(
-                    "Use a supported inner extension before .gz",
-                ));
-            }
-            vec![(name.to_owned(), archives::gzip(&rom.path, stop)?)]
-        }
-        _ => {
-            return Ok((
-                container.clone(),
-                vec![Candidate {
-                    member: None,
-                    fingerprint: container,
-                }],
-            ));
-        }
+    };
+    let (container, members) = if len <= in_memory {
+        let data = read_all(file, len, stop)?;
+        let container = fingerprint_reader(&data[..], archives::MAX_BYTES, stop)?;
+        (container, unpack(&mut io::Cursor::new(&data[..]))?)
+    } else {
+        let container = fingerprint_reader(file, archives::MAX_BYTES, stop)?;
+        (container, unpack(&mut File::open(&rom.path)?)?)
     };
     if members.is_empty() {
         return Err(io::Error::other("Archive has no supported ROM"));
@@ -274,6 +329,42 @@ mod identification_tests {
         assert_eq!(
             identify(&games[0]).unwrap()[0].fingerprint,
             identify(&games[1]).unwrap()[0].fingerprint
+        );
+    }
+
+    #[test]
+    fn archives_hash_the_same_from_memory_or_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let gba = dir.path().join("gba");
+        fs::create_dir(&gba).unwrap();
+        let mut zip = zip::ZipWriter::new(File::create(gba.join("pair.zip")).unwrap());
+        for (name, data) in [("one.gba", b"abc"), ("two.gba", b"xyz")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+        let mut gz = flate2::write::GzEncoder::new(
+            File::create(gba.join("game.gba.gz")).unwrap(),
+            flate2::Compression::default(),
+        );
+        gz.write_all(b"abc").unwrap();
+        gz.finish().unwrap();
+        let stop = AtomicBool::new(false);
+        for rom in scan(dir.path()).unwrap() {
+            let memory = inspect_with(&rom, &stop, u64::MAX).unwrap();
+            let disk = inspect_with(&rom, &stop, 0).unwrap();
+            assert_eq!(memory, disk);
+            assert_eq!(memory.0, fingerprint(&rom.path).unwrap());
+            assert!(memory.1.iter().any(|c| c.fingerprint.crc32 == "352441c2"));
+        }
+        assert!(
+            inspect_with(
+                &scan(dir.path()).unwrap()[0],
+                &AtomicBool::new(true),
+                u64::MAX
+            )
+            .is_err()
         );
     }
 }
