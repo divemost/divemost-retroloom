@@ -126,6 +126,8 @@ struct Desktop {
     art: artwork::Cache,
     tab: usize,
     auto_tab: bool,
+    /// The user chose the media tab, so it stays when another game is selected.
+    picked_tab: bool,
     scope: Scope,
     review: bool,
     repair: Option<Repair>,
@@ -454,8 +456,10 @@ impl Desktop {
     fn select(&mut self, i: usize) {
         self.player = None;
         self.selected = Some(i);
-        self.tab = 0;
-        self.auto_tab = true;
+        if !self.picked_tab {
+            self.tab = 0;
+            self.auto_tab = true;
+        }
     }
 
     fn poll(&mut self, ctx: &Context) {
@@ -520,6 +524,7 @@ impl Desktop {
                     self.art = artwork::Cache::start(&self.root, &self.rows, ctx);
                     self.tab = 0;
                     self.auto_tab = true;
+                    self.picked_tab = false;
                     self.reveal = true;
                 }
                 Ok(Message::Connection(ok)) => self.connected = Some(ok),
@@ -1060,6 +1065,19 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_picked_media_tab_stays_when_another_game_is_selected() {
+        let mut app = Desktop::default();
+        app.select(0);
+        app.tab = 1; // chosen automatically because the cover is missing
+        app.select(1);
+        assert_eq!((app.tab, app.auto_tab), (0, true));
+        // What clicking the Video tab does.
+        (app.tab, app.auto_tab, app.picked_tab) = (3, false, true);
+        app.select(0);
+        assert_eq!((app.tab, app.auto_tab), (3, false));
+    }
+
     #[test]
     fn attention_follows_typed_outcomes_not_status_text() {
         let d = tempfile::tempdir().unwrap();

@@ -264,7 +264,8 @@ pub fn show(
                 .clicked();
         }
         player.draw(ui, r);
-    } else if ui.place(center, action(ic::PLAY, "Play video")).clicked() {
+    } else {
+        // Opening the Video tab, or selecting another game on it, starts playback.
         *slot = Some(Player::open(
             ui.ctx().clone(),
             root.into(),

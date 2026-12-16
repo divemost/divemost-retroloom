@@ -257,6 +257,7 @@ impl Desktop {
             if response.clicked() {
                 self.tab = t;
                 self.auto_tab = false;
+                self.picked_tab = true;
             }
             let col = if active || response.hovered() {
                 accent(ui)
@@ -311,6 +312,7 @@ impl Desktop {
                     if ui.selectable_label(self.tab == n, *label).clicked() {
                         self.tab = n;
                         self.auto_tab = false;
+                        self.picked_tab = true;
                     }
                 }
             });

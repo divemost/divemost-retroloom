@@ -27,6 +27,21 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-16 · Claude · Autoplay video and keep the chosen media tab
+
+Branch `feat/foundation`. The owner tested the `209c4ca` installer (Windows alpha artifacts run `49821274115`; it passed and also proves the `raw_arg` quoting compiles). Then they asked: "make the video play automatically when going to that in the game details. Also stay on that game details page wen changing game. Dont reset to cover everytime." Both are UI changes the owner asked for; nothing else in the design changed.
+
+- `src/player.rs::show` opens the player when there's no player yet, instead of showing a **Play video** button. Selecting another game drops the player (`Desktop::select`), so that game's video starts. A decode error still shows the system player fallback and doesn't retry in a loop.
+- `Desktop.picked_tab` is set when the user clicks a media tab (`src/inspector.rs`). `select()` resets to Cover only when the tab wasn't picked, so the automatic fallback for a missing cover still works per game. Opening a library clears it.
+- When the picked tab has no media for the new game, it shows the usual "No image" or "No video" placeholder.
+- README and DESIGN.md describe both.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 77 tests, including the new `tests::a_picked_media_tab_stays_when_another_game_is_selected`. Autoplay hasn't been tried in the running app; the owner will check it in the next installer.
+
+---
+
 ## 2026-12-16 · Claude · Fix the review findings
 
 Branch `feat/foundation`. The owner asked to fix all six review findings and reported the first one again: "scrape also doesnt work if the gamelist says its scraped, but the image and or video was removed."
