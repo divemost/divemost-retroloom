@@ -84,6 +84,12 @@ impl ApiLog {
             format!("Daily quota  ·  {used} of {limit} requests used"),
         );
     }
+    pub(crate) fn pace(&self, per_minute: u64, interval_ms: u64) {
+        self.push(
+            Level::Info,
+            format!("Rate limit  ·  {per_minute} requests per minute  ·  {interval_ms} ms between requests"),
+        );
+    }
     pub(crate) fn request(&self, endpoint: &'static str, attempt: u32) -> Instant {
         self.push(
             Level::Request,

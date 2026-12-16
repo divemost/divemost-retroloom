@@ -11,12 +11,31 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ## Open items
 
-1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check the media URL hosts, whether the `#screenscraperserveur#` placeholder appears in JSON output, and the region of `noms`. Don't commit the raw response; its URLs contain credentials.
+1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check the media URL hosts, whether the `#screenscraperserveur#` placeholder appears in JSON output, the region of `noms`, and the `ssuser` limit fields (`maxrequestspermin`, `maxrequestskoperday`, `requestskotoday`). Don't commit the raw response; its URLs contain credentials.
 2. **Fill re-queries games that have no media of a selected type.** For example, a game with no fanart on ScreenScraper is looked up again on every Fill run. A proper fix needs a "looked up" marker per game; Batocera ES writes `<scrap name="ScreenScraper" date="…"/>`. This needs an owner decision.
-3. **Unresolved existing entries can still be duplicated.** If an existing entry's path can't be resolved, for example an absolute path outside `/roms/<folder>/`, scraping that ROM appends a second `<game>`.
-4. **Quota fields.** `maxrequestskoperday`, `maxthreads` and `maxrequestspermin` are not enforced. The client uses a fixed 1 request per second.
-5. **Scope gaps.** Only 11 systems are mapped. No `genre`, `releasedate` or `rating` is exported.
-6. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+3. **Scope gaps.** Only 11 systems are mapped. No `genre`, `releasedate` or `rating` is exported. This needs an owner decision on priority.
+4. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Request pacing, unrecognised-ROM limit, duplicate guard
+
+Branch `feat/foundation`. Committed as "Respect ScreenScraper per-minute and unrecognised-ROM limits; avoid duplicate entries". This closes the earlier open items "Quota fields" and "Unresolved existing entries can still be duplicated".
+
+### Changes
+
+- **Per-minute limit.** `Client::update_quota` reads `ssuser.maxrequestspermin`; the spacing between requests becomes `ceil(60000 / n)` ms, never under 1000 ms. The API log records a change (`Rate limit · N requests per minute · M ms between requests`). Files: `src/screenscraper.rs`, `src/api_log.rs` (`pace`).
+- **Unrecognised-ROM limit.** It tracks `maxrequestskoperday - requestskotoday` and subtracts 1 locally for every lookup that ends in `NotFound`, because a 404 carries no counters. At zero, `find()` refuses with `RateLimited`, which blocks the batch, and logs "Daily limit for unrecognised ROMs reached." File: `src/screenscraper.rs` (`find`).
+- **`maxthreads`.** Not enforced, and doesn't need to be: requests are strictly sequential.
+- **Duplicate guard.** New `gamelist::unresolved(xml, folder)` returns the raw paths of entries that can't be resolved. `gamelist::shadows(path, key)` checks whether such a path ends with the ROM's relative path. The engine skips an unlisted ROM that is shadowed this way ("Skipped · listed in gamelist.xml under a path Retroloom can't match") instead of appending a second `<game>`. The match is deliberately cautious: a false match only skips a game. Files: `src/gamelist.rs`, `src/engine.rs` (`run`).
+- **Docs.** `docs/security.md` now describes the pacing and limits.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 41 tests. New tests:
+- `screenscraper::quota_tests::per_minute_and_unrecognised_limits_are_respected`
+- `tests/merge.rs::unmatched_paths_shadow_the_same_rom`
+- `tests/engine.rs::rom_listed_under_unmatched_path_is_not_duplicated`
 
 ---
 
@@ -58,4 +77,4 @@ Agent: Claude. Branch `feat/foundation`, based on `764288e`. Committed as "Fix m
 
 ### Left open
 
-Items 1–6 under **Open items** above.
+Six items at the time. Items 3 (duplicate entries) and 4 (quota fields) were closed by the next entry; the rest are under **Open items** above.

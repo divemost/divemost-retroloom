@@ -67,6 +67,39 @@ fn games<'a>(doc: &'a Document<'a>, folder: Option<&str>) -> BTreeMap<String, No
     map
 }
 
+/// Raw `<path>` values of entries that can't be resolved for this folder.
+pub fn unresolved(xml: &str, folder: Option<&str>) -> io::Result<Vec<String>> {
+    let doc = parse(xml)?;
+    let mut result = Vec::new();
+    for node in doc
+        .root_element()
+        .children()
+        .filter(|n| n.tag_name().namespace().is_none() && n.has_tag_name("game"))
+    {
+        let paths: Vec<_> = node
+            .children()
+            .filter(|n| n.tag_name().namespace().is_none() && n.has_tag_name("path"))
+            .filter_map(|n| n.text())
+            .map(str::trim)
+            .collect();
+        if paths.len() != 1 || key(paths[0], folder).is_none() {
+            result.extend(paths.into_iter().map(str::to_owned));
+        }
+    }
+    Ok(result)
+}
+
+/// Whether an unresolved path probably names the ROM with this key, judged by the
+/// key's trailing components. A false match only skips a game; it never edits one.
+pub fn shadows(path: &str, key: &str) -> bool {
+    let Some(rest) = key.strip_prefix("./") else {
+        return false;
+    };
+    path.trim()
+        .replace('\\', "/")
+        .ends_with(&format!("/{rest}"))
+}
+
 pub type Index = HashMap<String, HashMap<String, String>>;
 
 pub fn index(xml: &str) -> io::Result<Index> {

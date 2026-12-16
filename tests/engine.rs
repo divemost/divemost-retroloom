@@ -318,3 +318,31 @@ async fn failed_media_keeps_metadata_but_quota_still_stops() {
         .unwrap();
     assert!(summary.blocked && summary.failed == 1);
 }
+
+#[tokio::test]
+async fn rom_listed_under_unmatched_path_is_not_duplicated() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("gba");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("b.gba"), b"abc").unwrap();
+    let original = "<gameList><game><path>E:\\old\\b.gba</path><name>Mine</name></game></gameList>";
+    fs::write(dir.join("gamelist.xml"), original).unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    let options = Options {
+        kinds: vec![],
+        preview: false,
+        ..Default::default()
+    };
+    let summary = run(
+        d.path(),
+        &roms,
+        &Mock,
+        &options,
+        &Control::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!((summary.skipped, summary.systems_written), (1, 0));
+    assert_eq!(gamelist::read(&dir).unwrap().unwrap(), original);
+}

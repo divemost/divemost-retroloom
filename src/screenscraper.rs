@@ -96,7 +96,13 @@ pub struct Client {
     pub(crate) http: reqwest::Client,
     next: tokio::sync::Mutex<Instant>,
     remaining: AtomicU64,
+    /// Lookups left today for ROMs ScreenScraper doesn't recognise ("KO" requests).
+    unrecognised: AtomicU64,
+    /// Minimum spacing between requests, from the account's per-minute limit.
+    interval_ms: AtomicU64,
 }
+
+const MIN_INTERVAL_MS: u64 = 1000;
 
 fn number(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_str()?.parse().ok())
@@ -118,16 +124,33 @@ impl Client {
             http,
             next: tokio::sync::Mutex::new(Instant::now()),
             remaining: AtomicU64::new(u64::MAX),
+            unrecognised: AtomicU64::new(u64::MAX),
+            interval_ms: AtomicU64::new(MIN_INTERVAL_MS),
         })
     }
 
     fn update_quota(&self, data: &Value) {
-        if let Some(user) = data.pointer("/response/ssuser")
-            && let (Some(limit), Some(used)) = (
-                number(&user["maxrequestsperday"]),
-                number(&user["requeststoday"]),
-            )
-            && limit > 0
+        let Some(user) = data.pointer("/response/ssuser") else {
+            return;
+        };
+        if let Some(per_minute) = number(&user["maxrequestspermin"]).filter(|n| *n > 0) {
+            let interval = 60_000u64.div_ceil(per_minute).max(MIN_INTERVAL_MS);
+            if self.interval_ms.swap(interval, Ordering::Relaxed) != interval {
+                self.log.pace(per_minute, interval);
+            }
+        }
+        if let (Some(limit), Some(used)) = (
+            number(&user["maxrequestskoperday"]),
+            number(&user["requestskotoday"]),
+        ) && limit > 0
+        {
+            self.unrecognised
+                .fetch_min(limit.saturating_sub(used), Ordering::Relaxed);
+        }
+        if let (Some(limit), Some(used)) = (
+            number(&user["maxrequestsperday"]),
+            number(&user["requeststoday"]),
+        ) && limit > 0
         {
             self.log.quota(used, limit);
             self.remaining
@@ -147,7 +170,7 @@ impl Client {
                 ApiError::RateLimited
             })?;
         sleep_until(*next).await;
-        *next = Instant::now() + Duration::from_secs(1);
+        *next = Instant::now() + Duration::from_millis(self.interval_ms.load(Ordering::Relaxed));
         Ok(())
     }
 
@@ -297,8 +320,23 @@ impl Client {
                 ("sha1", &hash.sha1),
             ]);
         }
-        let data = self.request(c, "jeuInfos", &fields).await?;
-        Self::extract_game(data)
+        if self.unrecognised.load(Ordering::Relaxed) == 0 {
+            self.log
+                .error("Daily limit for unrecognised ROMs reached. Lookup stopped locally.");
+            return Err(ApiError::RateLimited);
+        }
+        let result = self
+            .request(c, "jeuInfos", &fields)
+            .await
+            .and_then(Self::extract_game);
+        if result == Err(ApiError::NotFound) {
+            // A miss counts against the unrecognised-ROM limit. A 404 carries no
+            // ssuser counters, so track it locally.
+            let _ = self
+                .unrecognised
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        }
+        result
     }
 
     fn extract_game(mut data: Value) -> Result<Value, ApiError> {
@@ -368,6 +406,26 @@ mod quota_tests {
         assert_eq!(
             c.authenticate(&Credentials::default()).await,
             Err(ApiError::MissingCredentials)
+        );
+    }
+
+    #[tokio::test]
+    async fn per_minute_and_unrecognised_limits_are_respected() {
+        let c = Client::new().unwrap();
+        c.update_quota(&serde_json::json!({"response":{"ssuser":{"maxrequestspermin":"40"}}}));
+        assert_eq!(c.interval_ms.load(Ordering::Relaxed), 1500);
+        c.update_quota(&serde_json::json!({"response":{"ssuser":{"maxrequestspermin":"600"}}}));
+        assert_eq!(c.interval_ms.load(Ordering::Relaxed), MIN_INTERVAL_MS);
+        c.update_quota(&serde_json::json!({"response":{"ssuser":{"maxrequestskoperday":"8","requestskotoday":8}}}));
+        assert_eq!(
+            c.find(&Credentials::default(), "gba", "x.gba", None).await,
+            Err(ApiError::RateLimited)
+        );
+        assert!(
+            c.log
+                .snapshot()
+                .iter()
+                .any(|e| e.text.contains("unrecognised ROMs"))
         );
     }
 }

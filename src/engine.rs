@@ -469,6 +469,7 @@ pub async fn run(
         let xml = before.as_deref().unwrap_or("<gameList>\n</gameList>\n");
         let folder = dir.file_name().and_then(|f| f.to_str());
         let index = gamelist::index_in(xml, folder)?;
+        let unresolved = gamelist::unresolved(xml, folder)?;
         let mut entries = Vec::new();
         for (rom, key) in items {
             control.wait().await;
@@ -482,6 +483,17 @@ pub async fn run(
                 crate::screenscraper::system_id(&rom.system),
             );
             let existing = index.get(&key);
+            if existing.is_none() && unresolved.iter().any(|p| gamelist::shadows(p, &key)) {
+                control.log.warning(
+                    "Listed under a path Retroloom can't match. Skipped to avoid a duplicate.",
+                );
+                summary.skipped += 1;
+                (batch.send)(Event::Progress(
+                    rom.path.clone(),
+                    "Skipped · listed in gamelist.xml under a path Retroloom can't match".into(),
+                ));
+                continue;
+            }
             let done = existing.is_some_and(|fields| {
                 // Developer, publisher and players are often absent on ScreenScraper.
                 // Requiring them would query those games again on every Fill run.

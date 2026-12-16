@@ -102,3 +102,18 @@ fn staged_files_are_not_named_like_backups() {
     assert_eq!(names, [backup.file_name().unwrap().to_str().unwrap()]);
     assert_eq!(std::fs::read_to_string(backup).unwrap(), "<gameList/>");
 }
+
+#[test]
+fn unmatched_paths_shadow_the_same_rom() {
+    let xml = "<gameList><game><path>D:\\cards\\gba\\sub\\x.gba</path></game>\
+<game><path>./ok.gba</path></game></gameList>";
+    let paths = unresolved(xml, Some("gba")).unwrap();
+    assert_eq!(paths, ["D:\\cards\\gba\\sub\\x.gba"]);
+    assert!(shadows(&paths[0], "./sub/x.gba"));
+    assert!(
+        shadows(&paths[0], "./x.gba"),
+        "trailing match is deliberately cautious"
+    );
+    assert!(!shadows(&paths[0], "./y.gba"));
+    assert!(!shadows(&paths[0], "./ok.gba"));
+}
