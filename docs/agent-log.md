@@ -21,9 +21,43 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Media downloads wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **Check the UI refresh visually.** The status icons and list/details refresh were built without a display (no X, Wayland or screenshot tool on the agent machine), so they haven't been seen rendered. The owner should share screenshots in dark and light themes, idle and mid-scrape. `docs/library.png` also predates the refresh.
+8. **Check the UI refresh visually.** The status icons, list/details refresh and the sort/filter/tick controls were built without a display (no X, Wayland or screenshot tool on the agent machine), so they haven't been seen rendered. The owner should share screenshots in dark and light themes, idle and mid-scrape. `docs/library.png` also predates the refresh.
 9. **DESIGN.md.** There is none. The owner's global instructions ask to offer documenting the existing design system with Impeccable (`/impeccable document`).
 10. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Sort, filter and scrape only selected games
+
+Branch `feat/foundation`. Committed as "Sort and filter the library by scraped fields and scrape only ticked games". The owner asked for sorting and filtering by publisher and everything else that is scraped, and for scraping only the selected games.
+
+### Changes
+
+- **`src/library_view.rs` (new).** The `Field` enum (filename, title, system, developer, publisher, genre, release date, rating, players) and its pure helpers:
+  - `display` shows dates as `1991-06-23` and ratings as `x/5` in halves;
+  - `filter_value` groups dates by year;
+  - `values` returns distinct values with counts;
+  - `search` covers filename, title, developer, publisher and genre;
+  - `sort` puts missing values last in both directions and breaks ties by filename.
+  It has three unit tests.
+- **Rows** (`src/main.rs`). `Row.meta` holds the `gamelist.xml` tags from `library_view::TAGS`, filled in `library()`.
+- **Cached view.** `Desktop::refresh_view` rebuilds the visible, sorted indices only when a `ViewKey` input changes: rows `generation` (bumped on every `Message::Library`), system, search, filter or sort. Sorting no longer happens per frame during a scrape.
+- **List.** It has five columns: tick box, ROM file, detail, system and status.
+  - The detail column shows the sort field, or the filter field when sorting by file or system, otherwise the title. "Not scraped" is muted.
+  - Clickable column headers sort, and clicking the active header reverses it. The direction is a drawn arrow.
+  - There is a **Sort by** combo with an Ascending/Descending button, a **Filter** field combo, and a value combo whose values and counts are computed only while it is open, plus Clear.
+  - `Preferences` now persists `sort` and `descending`. The filter is per session.
+- **Ticking** (`picked: HashSet<PathBuf>`, `anchor`).
+  - Clicking the tick box or Ctrl/Cmd-clicking toggles a game, Shift-click ticks the range from the anchor in view order, and a plain click only shows details.
+  - The header box ticks or unticks every shown game, with a partly-ticked state. Ctrl/Cmd+A and Esc work when no text field has focus.
+  - Ticks survive sorting, filtering and rescans. Paths that are gone are dropped, and opening a different root clears them.
+  - The tick box is drawn by `tick_box` (teal fill, white check or dash) and reports `Role::CheckBox`.
+- **Actions.** With ticked games in view, the toolbar shows **Scrape N selected**, **Preview N selected**, Retry failed (within the selection) and Clear selection. The details panel shows a summary (`selection_summary`): count, up to 6 names, the number ticked but hidden, and Scrape, Preview and Clear. Only ticked games in the current view are scraped. That is deliberate, so a hidden tick never writes unseen.
+- **README.** "Prepare a card" documents sorting, filtering and ticking.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 58 tests. **Not visually verified** (no display; see Open item 8).
 
 ---
 

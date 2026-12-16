@@ -1,7 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod instance;
+mod library_view;
 mod log_panel;
 use eframe::egui::*;
+use library_view::Field;
 use retroloom::{
     engine::{self, Control, Event, Options, Policy, ScreenScraper},
     gamelist, media,
@@ -29,6 +31,8 @@ struct Preferences {
     options: Options,
     theme: ThemePreference,
     aliases: String,
+    sort: Field,
+    descending: bool,
 }
 
 /// Where a game stands in the current scrape or preview.
@@ -92,6 +96,8 @@ struct Row {
     filename: String,
     title: String,
     image: Option<PathBuf>,
+    /// Scraped `gamelist.xml` fields by tag (see `library_view::TAGS`).
+    meta: HashMap<&'static str, String>,
 }
 enum Message {
     Library(PathBuf, Vec<Row>),
@@ -129,6 +135,26 @@ struct Desktop {
     progress: HashMap<PathBuf, RowState>,
     current: Option<PathBuf>,
     previewing: bool,
+    /// Games ticked for "Scrape selected", by path so they survive sorting and filtering.
+    picked: HashSet<PathBuf>,
+    /// Where a Shift-click range starts.
+    anchor: Option<PathBuf>,
+    filter: Option<(Field, Option<String>)>,
+    /// Bumped whenever `rows` is replaced, so the cached view knows to rebuild.
+    generation: u64,
+    view: Vec<usize>,
+    view_key: Option<ViewKey>,
+}
+
+/// Everything the visible, sorted list depends on.
+#[derive(Clone, PartialEq)]
+struct ViewKey {
+    generation: u64,
+    system: String,
+    query: String,
+    filter: Option<(Field, Option<String>)>,
+    sort: Field,
+    descending: bool,
 }
 fn library(
     mut root: PathBuf,
@@ -177,14 +203,67 @@ fn library(
                     .find(|p| engine::contained(&dir, p))
             })
             .map(|p| dir.join(p));
+        let meta = fields
+            .map(|m| {
+                library_view::TAGS
+                    .iter()
+                    .filter_map(|tag| Some((*tag, m.get(*tag)?.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
         rows.push(Row {
             rom,
             filename: key[2..].to_string(),
             title,
             image,
+            meta,
         });
     }
     Ok((root, rows))
+}
+
+/// Rows in `system` (all when empty) matching the search, before the value filter.
+fn searched(rows: &[Row], system: &str, query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            (system.is_empty() || r.rom.system == system) && library_view::search(r, &query)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// A 14 px tick box: empty, ticked (`Some(true)`) or partly ticked (`None`).
+fn tick_box(ui: &Ui, rect: Rect, state: Option<bool>) {
+    let visuals = ui.visuals();
+    let rect = Rect::from_center_size(rect.center(), vec2(14., 14.));
+    let painter = ui.painter();
+    if state == Some(false) {
+        painter.rect(
+            rect,
+            3.,
+            visuals.extreme_bg_color,
+            Stroke::new(1.3, visuals.weak_text_color()),
+            StrokeKind::Inside,
+        );
+        return;
+    }
+    painter.rect_filled(rect, 3., ACCENT);
+    let at = |x: f32, y: f32| rect.min + vec2(x * rect.width(), y * rect.height());
+    let stroke = Stroke::new(2., Color32::WHITE);
+    if state.is_none() {
+        painter.line_segment([at(0.25, 0.5), at(0.75, 0.5)], stroke);
+    } else {
+        painter.add(Shape::line(
+            vec![at(0.22, 0.52), at(0.42, 0.72), at(0.8, 0.3)],
+            stroke,
+        ));
+    }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "game" } else { "games" }
 }
 
 fn saved_account(ctl: &Control) -> Result<(Credentials, Client), String> {
@@ -314,6 +393,105 @@ impl Desktop {
             })
         })
     }
+    /// The visible rows in display order, rebuilt only when an input changes.
+    fn refresh_view(&mut self) {
+        let key = ViewKey {
+            generation: self.generation,
+            system: self.system.clone(),
+            query: self.query.clone(),
+            filter: self.filter.clone(),
+            sort: self.prefs.sort,
+            descending: self.prefs.descending,
+        };
+        if self.view_key.as_ref() == Some(&key) {
+            return;
+        }
+        let mut view = searched(&self.rows, &self.system, &self.query);
+        if let Some((field, Some(value))) = &self.filter {
+            view.retain(|&i| {
+                library_view::filter_value(&self.rows[i], *field).as_ref() == Some(value)
+            });
+        }
+        library_view::sort(&mut view, &self.rows, key.sort, key.descending);
+        self.view = view;
+        self.view_key = Some(key);
+    }
+    /// The ticked games and what you can do with them, above the game details.
+    fn selection_summary(&mut self, ui: &mut Ui, chosen: &[usize], ready: bool) {
+        let hidden = self.picked.len().saturating_sub(chosen.len());
+        let mut action = None;
+        Frame::new()
+            .fill(ACCENT.gamma_multiply(0.12))
+            .stroke(Stroke::new(1., ACCENT.gamma_multiply(0.5)))
+            .corner_radius(10)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(format!("{} games selected", chosen.len()))
+                        .size(16.)
+                        .strong(),
+                );
+                if hidden > 0 {
+                    ui.weak(format!(
+                        "{hidden} more ticked but hidden by the current view."
+                    ));
+                }
+                ui.add_space(6.);
+                for &i in chosen.iter().take(6) {
+                    let row = &self.rows[i];
+                    let name = if row.title.is_empty() {
+                        &row.filename
+                    } else {
+                        &row.title
+                    };
+                    ui.add(Label::new(name.as_str()).truncate());
+                }
+                if chosen.len() > 6 {
+                    ui.weak(format!("and {} more", chosen.len() - 6));
+                }
+                ui.add_space(8.);
+                let width = ui.available_width();
+                let n = chosen.len();
+                if ui
+                    .add_enabled(
+                        ready,
+                        primary(format!("Scrape {n} selected")).min_size(vec2(width, 34.)),
+                    )
+                    .clicked()
+                {
+                    action = Some(false);
+                }
+                if ui
+                    .add_enabled(
+                        ready,
+                        Button::new(format!("Preview {n} selected")).min_size(vec2(width, 32.)),
+                    )
+                    .clicked()
+                {
+                    action = Some(true);
+                }
+                if ui
+                    .add(
+                        Button::new("Clear selection")
+                            .frame(false)
+                            .min_size(vec2(width, 26.)),
+                    )
+                    .clicked()
+                {
+                    self.picked.clear();
+                }
+            });
+        ui.add_space(16.);
+        if let Some(preview) = action {
+            let games = chosen.iter().map(|&i| self.rows[i].rom.clone()).collect();
+            if preview {
+                self.scrape(games, true)
+            } else {
+                self.confirm = Some(games)
+            }
+        }
+    }
     fn select(&mut self, i: usize) {
         self.selected = Some(i);
         self.texture = None;
@@ -352,10 +530,17 @@ impl Desktop {
                         self.prefs.options.matches.clear();
                         self.prefs.options.choices.clear();
                         self.system.clear();
-                        self.query.clear()
+                        self.query.clear();
+                        self.filter = None;
+                        self.picked.clear();
+                        self.anchor = None;
                     }
                     self.root = root;
                     self.rows = rows;
+                    self.generation += 1;
+                    let present: HashSet<&PathBuf> =
+                        self.rows.iter().map(|r| &r.rom.path).collect();
+                    self.picked.retain(|p| present.contains(p));
                     self.selected = None;
                     self.texture = None;
                 }
@@ -645,6 +830,29 @@ impl eframe::App for Desktop {
         }
         let busy = self.job.is_some();
         let ready = !busy && self.confirm.is_none();
+        self.refresh_view();
+        let indices = self.view.clone();
+        if ready && !self.settings && !ctx.egui_wants_keyboard_input() {
+            let (all, escape) = ctx.input(|i| {
+                (
+                    i.modifiers.command && i.key_pressed(Key::A),
+                    i.key_pressed(Key::Escape),
+                )
+            });
+            if all {
+                self.picked
+                    .extend(indices.iter().map(|&i| self.rows[i].rom.path.clone()));
+            }
+            if escape {
+                self.picked.clear();
+            }
+        }
+        // Ticked games that are currently visible: what "Scrape selected" acts on.
+        let chosen: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&i| self.picked.contains(&self.rows[i].rom.path))
+            .collect();
         Panel::top("tools")
             .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(12))
             .show(ui, |ui| {
@@ -782,6 +990,9 @@ impl eframe::App for Desktop {
                     ui.heading("Game details");
                     ui.add_space(12.);
                     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        if chosen.len() > 1 {
+                            self.selection_summary(ui, &chosen, ready);
+                        }
                         let Some(i) = self.selected else {
                             ui.weak("Select a game to see its artwork, preview its metadata or scrape it on its own.");
                             return;
@@ -950,101 +1161,175 @@ impl eframe::App for Desktop {
                     });
                     return;
                 }
-                let q = self.query.to_lowercase();
-                let indices: Vec<_> = self
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| {
-                        (self.system.is_empty() || r.rom.system == self.system)
-                            && (q.is_empty()
-                                || r.filename.to_lowercase().contains(&q)
-                                || r.title.to_lowercase().contains(&q))
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
+                let weak = ui.visuals().weak_text_color();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Library").strong().size(21.));
                     ui.label(
-                        RichText::new(format!(
-                            "{} {}",
-                            indices.len(),
-                            if indices.len() == 1 { "game" } else { "games" }
-                        ))
-                        .color(ui.visuals().weak_text_color()),
+                        RichText::new(format!("{} {}", indices.len(), plural(indices.len())))
+                            .color(weak),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let bg = ui.visuals().panel_fill;
                         ui.add(
                             TextEdit::singleline(&mut self.query)
                                 .background_color(bg)
-                                .hint_text("Search games")
+                                .hint_text("Search title, file, genre…")
                                 .desired_width(208.),
                         );
                     });
                 });
+                // Actions apply to the ticked games when there are any, else to the whole view.
+                let target: &[usize] = if chosen.is_empty() { &indices } else { &chosen };
+                let games = |set: &[usize]| {
+                    set.iter()
+                        .map(|&i| self.rows[i].rom.clone())
+                        .collect::<Vec<_>>()
+                };
+                let mut confirm = None;
+                let mut preview = None;
+                let mut clear_picks = false;
                 ui.horizontal_wrapped(|ui| {
-                    let games = || {
-                        indices
-                            .iter()
-                            .map(|&i| self.rows[i].rom.clone())
-                            .collect::<Vec<_>>()
-                    };
-                    let enabled = ready && !indices.is_empty();
-                    if ui
-                        .add_enabled(
-                            enabled,
-                            primary(format!(
-                                "Scrape {} {}",
-                                indices.len(),
-                                if indices.len() == 1 { "game" } else { "games" }
-                            )),
+                    let n = target.len();
+                    let enabled = ready && n > 0;
+                    let (scrape, preview_label) = if chosen.is_empty() {
+                        (
+                            format!("Scrape {n} {}", plural(n)),
+                            "Preview XML".to_owned(),
                         )
+                    } else {
+                        (
+                            format!("Scrape {n} selected"),
+                            format!("Preview {n} selected"),
+                        )
+                    };
+                    if ui.add_enabled(enabled, primary(scrape)).clicked() {
+                        confirm = Some(games(target))
+                    }
+                    if ui
+                        .add_enabled(enabled, Button::new(preview_label))
                         .clicked()
                     {
-                        self.confirm = Some(games())
+                        preview = Some(games(target))
                     }
-                    let preview = ui
-                        .add_enabled(enabled, Button::new("Preview XML"))
-                        .clicked();
-                    let retry = ui
-                        .add_enabled(
-                            ready
-                                && indices
-                                    .iter()
-                                    .any(|i| self.errors.contains(&self.rows[*i].rom.path)),
-                            Button::new("Retry failed"),
-                        )
-                        .clicked();
-                    if preview {
-                        self.scrape(games(), true)
-                    } else if retry {
-                        self.confirm = Some(
-                            games()
-                                .into_iter()
-                                .filter(|r| self.errors.contains(&r.path))
-                                .collect(),
-                        )
+                    let failed: Vec<usize> = target
+                        .iter()
+                        .copied()
+                        .filter(|i| self.errors.contains(&self.rows[*i].rom.path))
+                        .collect();
+                    if ui
+                        .add_enabled(ready && !failed.is_empty(), Button::new("Retry failed"))
+                        .clicked()
+                    {
+                        confirm = Some(games(&failed))
+                    }
+                    if !self.picked.is_empty() {
+                        clear_picks = ui.button("Clear selection").on_hover_text("Esc").clicked();
                     }
                 });
+                ui.add_space(4.);
+                let mut clear_filter = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Sort by").color(weak));
+                    ComboBox::from_id_salt("sort")
+                        .selected_text(self.prefs.sort.label())
+                        .show_ui(ui, |ui| {
+                            for field in Field::ALL {
+                                ui.selectable_value(&mut self.prefs.sort, field, field.label());
+                            }
+                        });
+                    let direction = if self.prefs.descending {
+                        "Descending"
+                    } else {
+                        "Ascending"
+                    };
+                    if ui
+                        .button(direction)
+                        .on_hover_text("Reverse the order. Games without a value stay last.")
+                        .clicked()
+                    {
+                        self.prefs.descending = !self.prefs.descending;
+                    }
+                    ui.add_space(14.);
+                    ui.label(RichText::new("Filter").color(weak));
+                    let current = self.filter.as_ref().map(|(field, _)| *field);
+                    ComboBox::from_id_salt("filter_field")
+                        .selected_text(current.map_or("None", Field::filter_label))
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(current.is_none(), "None").clicked() {
+                                self.filter = None;
+                            }
+                            for field in Field::FILTERS {
+                                if ui
+                                    .selectable_label(current == Some(field), field.filter_label())
+                                    .clicked()
+                                    && current != Some(field)
+                                {
+                                    self.filter = Some((field, None));
+                                }
+                            }
+                        });
+                    if let Some((field, value)) = &mut self.filter {
+                        let field = *field;
+                        let rows = &self.rows;
+                        let (system, query) = (&self.system, &self.query);
+                        ComboBox::from_id_salt("filter_value")
+                            .width(190.)
+                            .selected_text(value.as_deref().unwrap_or("Any"))
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(value.is_none(), "Any").clicked() {
+                                    *value = None;
+                                }
+                                // Values are counted only while the list is open.
+                                let base = searched(rows, system, query);
+                                for (v, n) in library_view::values(rows, &base, field) {
+                                    let button = Button::selectable(
+                                        value.as_deref() == Some(v.as_str()),
+                                        &v,
+                                    )
+                                    .right_text(n.to_string());
+                                    if ui.add(button).clicked() {
+                                        *value = Some(v);
+                                    }
+                                }
+                            });
+                        clear_filter = ui.button("Clear").clicked();
+                    }
+                });
+                if clear_filter {
+                    self.filter = None;
+                }
                 ui.add_space(10.);
+                // The extra column shows what you sort or filter by, else the title.
+                let detail = match (self.prefs.sort, &self.filter) {
+                    (Field::Filename | Field::System, Some((field, _))) => *field,
+                    (Field::Filename | Field::System, None) => Field::Title,
+                    (field, _) => field,
+                };
                 let full = ui.available_width();
-                let file_width = ((full - 160.) * 0.55).clamp(160., 560.);
-                // File, system and status columns inside a row or header rect.
+                let rest = (full - 28. - 84. - 40.).max(0.);
+                let file_width = (rest * 0.44).clamp(140., 520.);
+                let detail_width = (rest * 0.24).clamp(90., 260.);
+                // Tick, file, detail, system and status columns inside a row or header rect.
                 let columns = move |rect: Rect| {
+                    let tick =
+                        Rect::from_min_size(rect.min + vec2(6., 0.), vec2(22., rect.height()));
                     let file = Rect::from_min_size(
-                        rect.min + vec2(12., 0.),
-                        vec2(file_width - 12., rect.height()),
+                        pos2(tick.max.x + 6., rect.min.y),
+                        vec2(file_width, rect.height()),
+                    );
+                    let detail = Rect::from_min_size(
+                        pos2(file.max.x + 10., rect.min.y),
+                        vec2(detail_width, rect.height()),
                     );
                     let system = Rect::from_min_size(
-                        pos2(file.max.x + 10., rect.min.y),
+                        pos2(detail.max.x + 10., rect.min.y),
                         vec2(84., rect.height()),
                     );
                     let status = Rect::from_min_max(
                         pos2(system.max.x + 10., rect.min.y),
                         pos2(rect.max.x - 10., rect.max.y),
                     );
-                    (file, system, status)
+                    [tick, file, detail, system, status]
                 };
                 let cell = |text| {
                     Label::new(text)
@@ -1055,18 +1340,95 @@ impl eframe::App for Desktop {
                 let (header, _) = ui.allocate_exact_size(vec2(full, 30.), Sense::hover());
                 ui.painter()
                     .rect_filled(header, 6., ui.visuals().faint_bg_color);
-                let (file, system, status) = columns(header);
-                let weak = ui.visuals().weak_text_color();
-                for (rect, title) in [(file, "ROM file"), (system, "System"), (status, "Status")] {
-                    ui.put(
+                let [tick, file, detail_rect, system, status] = columns(header);
+                let all_state = match chosen.len() {
+                    0 => Some(false),
+                    n if n == indices.len() => Some(true),
+                    _ => None,
+                };
+                tick_box(ui, tick, all_state);
+                let toggle_all = ui
+                    .interact(tick, ui.scope_id().with("tick_all"), Sense::click())
+                    .on_hover_text(if all_state == Some(true) {
+                        "Untick all shown games"
+                    } else {
+                        "Tick all shown games (Ctrl+A)"
+                    });
+                toggle_all.widget_info(|| {
+                    WidgetInfo::selected(Role::CheckBox, true, all_state == Some(true), "Tick all")
+                });
+                if toggle_all.clicked() {
+                    if all_state == Some(true) {
+                        for &i in &indices {
+                            self.picked.remove(&self.rows[i].rom.path);
+                        }
+                    } else {
+                        self.picked
+                            .extend(indices.iter().map(|&i| self.rows[i].rom.path.clone()));
+                    }
+                }
+                let mut sort_by = None;
+                for (rect, field) in [
+                    (file, Some(Field::Filename)),
+                    (detail_rect, Some(detail)),
+                    (system, Some(Field::System)),
+                    (status, None),
+                ] {
+                    let title = field.map_or("Status", Field::label);
+                    let active = field == Some(self.prefs.sort);
+                    let color = if active {
+                        ui.visuals().text_color()
+                    } else {
+                        weak
+                    };
+                    let shown = ui.put(
                         rect,
-                        cell(RichText::new(title).size(12.5).strong().color(weak)),
+                        cell(RichText::new(title).size(12.5).strong().color(color)),
                     );
+                    let Some(field) = field else { continue };
+                    if active {
+                        // A small drawn arrow after the title shows the direction.
+                        let x = shown.rect.max.x + 8.;
+                        let y = rect.center().y;
+                        let (tip, base) = if self.prefs.descending {
+                            (3., -2.)
+                        } else {
+                            (-3., 2.)
+                        };
+                        ui.painter().add(Shape::convex_polygon(
+                            vec![
+                                pos2(x - 4., y + base),
+                                pos2(x + 4., y + base),
+                                pos2(x, y + tip),
+                            ],
+                            color,
+                            Stroke::NONE,
+                        ));
+                    }
+                    let response = ui
+                        .interact(
+                            rect,
+                            ui.scope_id().with(("sort_header", title)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(format!("Sort by {}", field.label().to_lowercase()));
+                    if response.clicked() {
+                        sort_by = Some(field);
+                    }
+                }
+                if let Some(field) = sort_by {
+                    if self.prefs.sort == field {
+                        self.prefs.descending = !self.prefs.descending;
+                    } else {
+                        self.prefs.sort = field;
+                        self.prefs.descending = false;
+                    }
                 }
                 ui.add_space(4.);
                 if indices.is_empty() {
                     ui.add_space(12.);
-                    ui.weak("No games match this search and system.");
+                    ui.weak("No games match this system, search and filter.");
                 }
                 const ROW: f32 = 34.;
                 ui.spacing_mut().item_spacing.y = 0.;
@@ -1080,16 +1442,19 @@ impl eframe::App for Desktop {
                             let row = &self.rows[i];
                             let path = &row.rom.path;
                             let selected = self.selected == Some(i);
+                            let ticked = self.picked.contains(path);
                             let (rect, response) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), ROW),
                                 Sense::click(),
                             );
                             response.widget_info(|| {
-                                WidgetInfo::selected(Role::Button, ready, selected, &row.filename)
+                                WidgetInfo::selected(Role::Button, true, ticked, &row.filename)
                             });
                             let visuals = ui.visuals();
                             let fill = if selected {
                                 visuals.selection.bg_fill
+                            } else if ticked {
+                                visuals.selection.bg_fill.gamma_multiply(0.45)
                             } else if response.hovered() {
                                 visuals.widgets.hovered.weak_bg_fill
                             } else if (range.start + offset) % 2 == 1 {
@@ -1121,15 +1486,24 @@ impl eframe::App for Desktop {
                             } else {
                                 visuals.weak_text_color()
                             };
-                            let system_color = visuals.weak_text_color();
-                            let (file, system, status) = columns(rect);
+                            let weak = visuals.weak_text_color();
+                            let [tick, file, detail_rect, system, status] = columns(rect);
+                            tick_box(ui, tick, Some(ticked));
                             ui.put(file, cell(RichText::new(&row.filename)));
+                            let value = library_view::display(row, detail);
+                            ui.put(
+                                detail_rect,
+                                cell(match &value {
+                                    Some(v) => RichText::new(v),
+                                    None => RichText::new("Not scraped").color(weak),
+                                }),
+                            );
                             ui.put(
                                 system,
                                 cell(
                                     RichText::new(row.rom.system.to_uppercase())
                                         .size(12.5)
-                                        .color(system_color),
+                                        .color(weak),
                                 ),
                             );
                             ui.scope_builder(
@@ -1148,16 +1522,57 @@ impl eframe::App for Desktop {
                                         .on_hover_text(label);
                                 },
                             );
-                            if response.on_hover_text(&row.filename).clicked() {
-                                clicked = Some(i);
+                            let response = response.on_hover_text(&row.filename);
+                            if response.clicked() {
+                                let on_box = response
+                                    .interact_pointer_pos()
+                                    .is_some_and(|p| tick.expand(4.).contains(p));
+                                clicked = Some((i, on_box));
                             }
                         }
                     },
                 );
-                if let Some(i) = clicked
-                    && ready
-                {
-                    self.select(i)
+                // Tick box or Ctrl/Cmd-click toggles, Shift-click ticks a range,
+                // a plain click shows the game's details.
+                if let Some((i, on_box)) = clicked {
+                    let modifiers = ui.input(|i| i.modifiers);
+                    let path = self.rows[i].rom.path.clone();
+                    let range =
+                        self.anchor
+                            .as_ref()
+                            .filter(|_| modifiers.shift)
+                            .and_then(|anchor| {
+                                let a = indices
+                                    .iter()
+                                    .position(|&j| &self.rows[j].rom.path == anchor)?;
+                                let b = indices.iter().position(|&j| j == i)?;
+                                Some(a.min(b)..=a.max(b))
+                            });
+                    if let Some(range) = range {
+                        self.picked.extend(
+                            indices[range]
+                                .iter()
+                                .map(|&j| self.rows[j].rom.path.clone()),
+                        );
+                    } else if on_box || modifiers.command {
+                        if !self.picked.remove(&path) {
+                            self.picked.insert(path.clone());
+                        }
+                        self.anchor = Some(path);
+                    } else {
+                        self.anchor = Some(path);
+                        if ready {
+                            self.select(i)
+                        }
+                    }
+                }
+                if clear_picks {
+                    self.picked.clear();
+                }
+                if let Some(games) = preview {
+                    self.scrape(games, true)
+                } else if confirm.is_some() {
+                    self.confirm = confirm
                 }
             });
         if self.settings {
