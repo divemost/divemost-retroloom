@@ -6,6 +6,10 @@ Retroloom prepares a ROM library or mounted KNULLI card from a desktop computer.
 
 ![Retroloom showing synthetic games from five systems on Linux](docs/library.png)
 
+## Try it offline
+
+[Download the sample library](docs/Retroloom-Sample.zip?raw=true) and extract the ZIP. In Retroloom, open the extracted `RetroLibrary` folder. You should see seven synthetic entries across five systems. Choose **GBA** and select **Astral Drift.gba** to check the artwork preview. The files are placeholders for browsing only. No account is needed.
+
 ## Windows
 
 1. Open a successful [Windows alpha artifacts run](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml?query=branch%3Afeat%2Ffoundation) and download the Windows x64 artifact while signed into GitHub. Check that the Rust CI run for the same commit passed.
