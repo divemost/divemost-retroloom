@@ -1,5 +1,6 @@
 //! Run on a worker thread with its own Tokio runtime. One writer per system.
 use crate::{
+    discs,
     export::{self, GameEntry, relative},
     gamelist, media,
     metadata::{self, MediaKind},
@@ -309,6 +310,46 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         Ok((data, by_name, duplicate))
     }
 
+    /// Hash a disc's data track or image where ScreenScraper indexes one, then fall
+    /// back to the disc or playlist name. Formats without such a hash (CHD, PBP,
+    /// CCD) go straight to the name, which is reported as a filename match.
+    async fn identify_disc(
+        &mut self,
+        rom: &Rom,
+    ) -> Result<(Value, bool, Option<PathBuf>), Problem> {
+        let ctl = self.control;
+        let provider = self.provider;
+        (self.send)(Event::Progress(rom.path.clone(), "Reading disc…".into()));
+        let plan = discs::plan(rom, &ctl.stop)?;
+        let duplicate = plan
+            .hash
+            .as_ref()
+            .and_then(|h| self.seen.insert(h.clone(), rom.path.clone()));
+        (self.send)(Event::Progress(rom.path.clone(), "Identifying…".into()));
+        let lookup = async {
+            if let Some(hash) = &plan.hash {
+                match provider.game(&rom.system, &plan.name, Some(hash)).await {
+                    Err(ApiError::NotFound) => {
+                        ctl.log.note("No disc hash match. Trying the disc name.")
+                    }
+                    other => return other.map(|game| (game, false)),
+                }
+            } else {
+                ctl.log
+                    .note("Disc format has no indexed hash. Looking up the disc name.");
+            }
+            provider
+                .game(&rom.system, &plan.name, None)
+                .await
+                .map(|game| (game, true))
+        };
+        let (data, by_name) = ctl
+            .interruptible(lookup)
+            .await
+            .ok_or_else(|| Problem::Error("Cancelled".into()))??;
+        Ok((data, by_name, duplicate))
+    }
+
     async fn prepare(
         &mut self,
         rom: &Rom,
@@ -319,7 +360,9 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         let opt = self.settings;
         let ctl = self.control;
         let status = |text: String| Event::Progress(rom.path.clone(), text);
-        let arcade = systems::find(&rom.system).is_some_and(|s| s.identity == Identity::Arcade);
+        let identity = systems::find(&rom.system).map(|s| s.identity);
+        let arcade = identity == Some(Identity::Arcade);
+        let disc = identity == Some(Identity::Disc);
         let (data, by_name, duplicate) = if arcade {
             // Arcade sets are identified by their canonical set name (`sf2.zip`).
             let set = rom
@@ -334,6 +377,8 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
                 .await
                 .ok_or_else(|| Problem::Error("Cancelled".into()))??;
             (data, false, None)
+        } else if disc {
+            self.identify_disc(rom).await?
         } else {
             self.identify(rom).await?
         };

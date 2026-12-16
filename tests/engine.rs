@@ -463,3 +463,82 @@ async fn marker_metadata_arcade_and_new_systems() {
         .unwrap();
     assert!(!gamelist::read(&gba).unwrap().unwrap().contains("<scrap"));
 }
+
+struct Discs;
+impl Provider for Discs {
+    async fn game(
+        &self,
+        system: &str,
+        name: &str,
+        hash: Option<&Fingerprint>,
+    ) -> Result<Value, ApiError> {
+        assert_eq!(system, "psx");
+        match (name, hash) {
+            ("Hashed.cue", Some(h)) => assert_eq!(h.crc32, "352441c2"),
+            ("Missed.cue", Some(_)) => return Err(ApiError::NotFound),
+            ("Missed.cue" | "Named.chd" | "Saga.m3u", None) => {}
+            ("Saga.m3u", Some(h)) => {
+                assert_eq!(h.crc32, "352441c2");
+                return Err(ApiError::NotFound);
+            }
+            other => panic!("unexpected lookup {other:?}"),
+        }
+        Ok(json!({"noms":[{"region":"wor","text":name}]}))
+    }
+    async fn media(&self, _: &str, _: bool) -> Result<Vec<u8>, ApiError> {
+        unreachable!("no media requested")
+    }
+}
+
+#[tokio::test]
+async fn discs_use_track_hash_then_name() {
+    let d = tempfile::tempdir().unwrap();
+    let psx = d.path().join("psx");
+    fs::create_dir_all(psx.join(".multi")).unwrap();
+    for (cue, bin, data) in [("Hashed", "h.bin", "abc"), ("Missed", "m.bin", "xyz")] {
+        fs::write(psx.join(bin), data).unwrap();
+        fs::write(
+            psx.join(format!("{cue}.cue")),
+            format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE2/2352\n"),
+        )
+        .unwrap();
+    }
+    fs::write(psx.join("Named.chd"), b"MComprHD").unwrap();
+    fs::write(psx.join(".multi/d1.bin"), b"abc").unwrap();
+    fs::write(
+        psx.join(".multi/d1.cue"),
+        "FILE d1.bin BINARY\nTRACK 01 MODE2/2352\n",
+    )
+    .unwrap();
+    fs::write(psx.join("Saga.m3u"), ".multi/d1.cue\n").unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    // BIN tracks and the hidden disc folder aren't listed; the CUE, CHD and M3U are.
+    assert_eq!(roms.len(), 4);
+    let options = Options {
+        kinds: vec![],
+        preview: false,
+        ..Default::default()
+    };
+    let mut notes = std::collections::HashMap::new();
+    let summary = run(
+        d.path(),
+        &roms,
+        &Discs,
+        &options,
+        &Control::default(),
+        |e| {
+            if let Event::Progress(p, s) = e {
+                notes.insert(p.file_name().unwrap().to_string_lossy().into_owned(), s);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((summary.prepared, summary.failed), (4, 0));
+    assert!(!notes["Hashed.cue"].contains("filename match"));
+    for name in ["Missed.cue", "Named.chd", "Saga.m3u"] {
+        assert!(notes[name].contains("filename match"), "{name}");
+    }
+    let xml = gamelist::read(&psx).unwrap().unwrap();
+    assert!(xml.contains("<path>./Saga.m3u</path>") && xml.contains("<name>Named.chd</name>"));
+}

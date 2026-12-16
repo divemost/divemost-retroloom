@@ -886,11 +886,7 @@ impl eframe::App for Desktop {
                         let row = &self.rows[i];
                         let path = &row.rom.path;
                         let label = self.status.get(path).map(String::as_str).unwrap_or(
-                            if retroloom::systems::find(&row.rom.system)
-                                .is_some_and(|s| s.identity == retroloom::systems::Identity::Disc)
-                            {
-                                "Disc · skipped"
-                            } else if row.title.is_empty() {
+                            if row.title.is_empty() {
                                 "Unlisted"
                             } else {
                                 "Listed"

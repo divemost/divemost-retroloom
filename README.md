@@ -44,11 +44,11 @@ Folder names and extensions follow KNULLI's `es_systems.yml`. The table lives in
 | --- | --- |
 | Cartridge: hashes the ROM, or the ROM inside ZIP, 7z or gzip | nes (3), fds (106), snes (4), n64 (14), gb (9), gbc (10), gba (12), nds (15), virtualboy (11), pokemini (211), sg1000 (109), mastersystem (2), megadrive (1), sega32x (19), gamegear (21), pcengine (31), supergrafx (105), ngp (25), ngpc (82), wswan (45), wswanc (46), atari2600 (26), atari5200 (40), atari7800 (41), lynx (28), colecovision (48), msx1 (113), msx2 (116) |
 | Arcade: looks up the set name, e.g. `sf2.zip`, without hashing | mame (75), fbneo (75), arcade (75), neogeo (142) |
-| Disc: listed for reference, never scraped | psx (57), segacd (20), megacd (20), pcenginecd (114) |
+| Disc: hashes a CUE's first data track or an ISO, otherwise looks up the disc name | psx (57), segacd (20), megacd (20), pcenginecd (114) |
 
 Raw ROM extensions per folder are in `src/systems.rs`. `.fds` files belong in `fds`, not `nes`.
 
-Use comma-separated aliases like `advance=gba,genesis=megadrive` and rescan. Discovery goes up to 32 levels deep. Disc images (CUE, CHD, PBP, M3U and others) are listed for reference. Disc sets and their BIN tracks are excluded from identification. See [mapping evidence](docs/architecture.md).
+Use comma-separated aliases like `advance=gba,genesis=megadrive` and rescan. Discovery goes up to 32 levels deep. For discs, a CUE is identified by its first data track (the BIN it names) and an ISO by its own hash, with a lookup by name if the hash misses. CHD, PBP and CCD have no hash ScreenScraper indexes, so they're looked up by filename. An M3U is identified through disc 1 but looked up by the playlist's name. These name lookups happen even when **Try filename if hashes miss** is off, and they're marked as filename matches, so check the title. BIN tracks aren't listed separately. Keep the discs an M3U lists in a hidden folder (e.g. `.multidisc`) so they aren't scraped as separate games. CUE and M3U files can only point at files inside their own folder; M3U may also use subfolders. See [mapping evidence](docs/architecture.md).
 
 Raw, ZIP (stored or Deflate), supported 7z streams and single-member gzip such as `game.gba.gz` are hashed in memory using streaming reads. Maximum input and expanded sizes are 512 MiB each, with up to 4,096 entries. ZIP64, encrypted archives, nested compression and unsupported codecs are excluded. The exported path always names the original file. Launcher support for individual file types, especially gzip, varies by firmware.
 

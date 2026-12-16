@@ -13,10 +13,39 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check: the media URL hosts and whether the `#screenscraperserveur#` placeholder appears in JSON output; the region of `noms`; the `ssuser` limit fields; the JSON shape of `genres` (`principale`, `noms[].langue`), `dates` and `note`; and whether arcade set names (`sf2.zip`, system 75 or 142) match by name alone. Don't commit the raw response; its URLs contain credentials.
 2. **Check the marker on a device.** Confirm that KNULLI accepts and keeps `<scrap name="ScreenScraper" date="YYYYMMDDTHHMMSS" />`. The date is written in UTC; KNULLI reads it as local time.
-3. **Disc systems.** psx, segacd, megacd and pcenginecd are listed but never scraped. They need disc-specific identification (CUE/M3U parsing, CHD hashes) or a set-name lookup like arcade.
+3. **Disc follow-ups.**
+   - Discs an M3U lists are also scraped as separate games unless they sit in a hidden folder; skip them automatically.
+   - Check live whether ScreenScraper matches Redump data-track hashes for PSX, Sega CD and PC Engine CD.
+   - A single BIN holding every track is hashed whole and probably won't match.
+   - A PBP's `DISC_ID` (PARAM.SFO) could be sent as `serialnum`, and the CHD header SHA1 might match.
 4. **Systems not mapped yet.** naomi/naomi2 (lst, bin, dat), cps1/cps2/cps3 (not confirmed to exist in KNULLI's `es_systems.yml`), Atari 8-bit disk formats under atari5200, MSX disk images, and the rest of KNULLI's systems.
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Disc identification
+
+Branch `feat/foundation`. Committed as "Identify disc images by data-track hash or name". The owner asked to start on disc systems (psx, segacd, megacd, pcenginecd).
+
+### Changes
+
+- **`src/discs.rs` (new).** `plan(rom, stop)` returns a `Plan` with a `name` (sent as `romnom`) and an optional `hash`.
+  - CUE: hash the first data track, i.e. the file of the first non-`AUDIO` `TRACK` after `FILE … BINARY`.
+  - ISO: hash the image itself.
+  - M3U: use disc 1's plan for the hash, but the playlist's own filename for the name. Nested playlists are refused.
+  - CHD, PBP, CCD: name only.
+  - Hashes cover up to 1 GiB; above that the plan falls back to the name.
+- **Safety.** CUE and M3U are read up to 64 KiB. `confined()` accepts CUE names only as plain filenames in the same folder; M3U entries may use subfolders. It rejects `..`, absolute paths, drive letters, backslashes, control characters, links and reparse points, checking every component with `roms::safe`.
+- **Engine.** `Batch::identify_disc` looks up the hash first; on `NotFound`, or when there's no hash, it looks up the name. Name lookups happen even with **Try filename if hashes miss** off (otherwise CHDs could never be scraped), and they're reported as filename matches with "Verify the title". The duplicate check uses the track hash.
+- **UI.** Disc rows are no longer labelled "Disc · skipped".
+- **Docs.** README (disc table, disc rules), `docs/architecture.md` (descriptor bounds replace "never follow descriptor paths") and `docs/security.md` (descriptor trust rules).
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 52 tests. New tests:
+- `discs::tests::{cue_hashes_first_data_track_not_audio, m3u_uses_playlist_name_and_disc_one, chd_is_identified_by_name, descriptors_cannot_escape_their_folder, linked_tracks_are_refused}`
+- `tests/engine.rs::discs_use_track_hash_then_name`, which covers a hash hit, a hash miss falling back to the name, CHD by name, an M3U with a hidden disc folder, and BIN tracks not being listed.
 
 ---
 
