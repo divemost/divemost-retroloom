@@ -72,7 +72,7 @@ Existing XML must be UTF-8, at most 32 MiB, with a gameList root and no DTD. Rel
 
 ## Development
 
-Use current stable Rust with rustfmt, Clippy and a C/C++ toolchain. Non-x86-64 builds also need libclang for the audio bindings. The playback libraries are compiled into Retroloom. See [playback licenses](packaging/PLAYBACK-LICENSES.txt). Linux needs a graphical desktop with OpenGL, a file portal and an unlocked Secret Service for account storage. Windows builds need the MSVC tools and Windows SDK. To build the installer run Inno Setup 6 on `packaging/retroloom.iss` after the release build.
+Use current stable Rust with rustfmt, Clippy and a C/C++ toolchain. Windows and non-x86-64 builds also need libclang for the audio bindings. The playback libraries are compiled into Retroloom. See [playback licenses](packaging/PLAYBACK-LICENSES.txt). Linux needs a graphical desktop with OpenGL, a file portal and an unlocked Secret Service for account storage. Windows builds need the MSVC tools and Windows SDK. To build the installer run Inno Setup 6 on `packaging/retroloom.iss` after the release build.
 
 ```sh
 cargo build --locked

@@ -31,6 +31,8 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 The first Windows Clippy step failed without a compiler annotation. Added a shared .github/cargo-check.sh wrapper for Clippy, tests and packaging to report diagnostics while preserving exit failures. The same strict checks and all 70 tests pass through the wrapper locally.
 
+The new annotations on 7292f50 showed stale Windows bindings in om-fork-miniaudio (E0615 and E0308). The follow-up commit enables generation from the bundled header on Windows. Verified the Windows feature graph with cargo tree --locked --target x86_64-pc-windows-msvc -e features -i bindgen and repeated local formatting, strict Clippy, build and all 70 tests.
+
 Committed the player and UI in 5a373b0. This alpha.4 packaging commit updates the sample archive, installer, notices and documentation. No change to the provider, scraping policies or gamelist export.
 
 - src/player.rs and src/player/decode.rs play a checked local H.264 MP4 with optional AAC audio, seeking, replay, pause and mute. Decoding runs off-thread. The explicit external fallback validates the file again.

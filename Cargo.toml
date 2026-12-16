@@ -35,6 +35,6 @@ debug = 0
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
-# The upstream pre-generated miniaudio bindings cover x86-64 desktops.
-[target.'cfg(not(target_arch = "x86_64"))'.dependencies]
+# The packaged Windows audio bindings are stale. Generate from the bundled C header.
+[target.'cfg(any(windows, not(target_arch = "x86_64")))'.dependencies]
 miniaudio = { version = "0.12.2", package = "om-fork-miniaudio", default-features = false, features = ["bindgen"] }
