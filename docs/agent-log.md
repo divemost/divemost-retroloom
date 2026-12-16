@@ -11,10 +11,52 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ## Open items
 
-1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check the media URL hosts, whether the `#screenscraperserveur#` placeholder appears in JSON output, the region of `noms`, and the `ssuser` limit fields (`maxrequestspermin`, `maxrequestskoperday`, `requestskotoday`). Don't commit the raw response; its URLs contain credentials.
-2. **Fill re-queries games that have no media of a selected type.** For example, a game with no fanart on ScreenScraper is looked up again on every Fill run. A proper fix needs a "looked up" marker per game; Batocera ES writes `<scrap name="ScreenScraper" date="…"/>`. This needs an owner decision.
-3. **Scope gaps.** Only 11 systems are mapped. No `genre`, `releasedate` or `rating` is exported. This needs an owner decision on priority.
-4. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+1. **Live verification.** With an authorized account, capture one `jeuInfos` response and check: the media URL hosts and whether the `#screenscraperserveur#` placeholder appears in JSON output; the region of `noms`; the `ssuser` limit fields; the JSON shape of `genres` (`principale`, `noms[].langue`), `dates` and `note`; and whether arcade set names (`sf2.zip`, system 75 or 142) match by name alone. Don't commit the raw response; its URLs contain credentials.
+2. **Check the marker on a device.** Confirm that KNULLI accepts and keeps `<scrap name="ScreenScraper" date="YYYYMMDDTHHMMSS" />`. The date is written in UTC; KNULLI reads it as local time.
+3. **Disc systems.** psx, segacd, megacd and pcenginecd are listed but never scraped. They need disc-specific identification (CUE/M3U parsing, CHD hashes) or a set-name lookup like arcade.
+4. **Systems not mapped yet.** naomi/naomi2 (lst, bin, dat), cps1/cps2/cps3 (not confirmed to exist in KNULLI's `es_systems.yml`), Atari 8-bit disk formats under atari5200, MSX disk images, and the rest of KNULLI's systems.
+5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
+6. **Release checklist.** The remaining items in `docs/checklist.md` (real-device tests, Windows verification, the reported lookup failure) are still open.
+
+---
+
+## 2026-12-16 · Claude · Scrape marker, genre/date/rating, more systems, arcade
+
+Branch `feat/foundation`. Committed as "Add scrape marker, genre/date/rating, KNULLI system profile and arcade lookup". The owner chose the ES-style marker and all three scope items. They also said the tool should later support firmware other than KNULLI, with KNULLI as the priority.
+
+### Sources
+
+From KNULLI's EmulationStation (`es-app/src/scrapers/ScreenScraper.cpp`, `MetaData.cpp`), Batocera's `es-core/src/utils/TimeUtil.*`, and KNULLI's `es_systems.yml`:
+- The marker is `<scrap name="ScreenScraper" date="…"/>`; the date format is `%Y%m%dT%H%M%S` in local time.
+- Rating is `note / 20`. Release dates are `YYYY-MM-DD` or `YYYY`; a missing day or month becomes 01.
+- Genre is the primary genre in the preferred language, then English, plus a sub-genre.
+- Folder names and extensions follow `es_systems.yml`; system IDs follow the scraper's platform map.
+
+### Changes
+
+- **System profile** (`src/systems.rs`, new). The `KNULLI` table gives each folder its ScreenScraper ID, identification type (`Cartridge`, `Arcade` or `Disc`) and raw extensions. `roms.rs` (discovery and `inspect`), `screenscraper::system_id` and the UI's disc label all read it. The old per-module system lists are gone.
+  - Added cartridge systems: fds, virtualboy, pokemini, sg1000, sega32x, pcengine, supergrafx, ngp, ngpc, wswan, wswanc, atari5200, atari7800, lynx, colecovision, msx1, msx2. nes, snes and megadrive gained KNULLI's extra extensions.
+  - **Behaviour change:** `.fds` files moved from `nes` to the `fds` folder (ScreenScraper 106).
+  - Disc, listed only: psx, segacd, megacd, pcenginecd.
+- **Arcade** (mame, fbneo, arcade → 75; neogeo → 142). The engine skips hashing and does a single lookup by set filename with no hash (`Batch::prepare`). Cartridge identification moved into `Batch::identify` unchanged. `roms::inspect` returns only the container fingerprint for arcade archives. Status notes say "· arcade set".
+- **Metadata** (`src/metadata.rs`, `src/export.rs`). `GameMetadata` gained `genre`, `release_date` and `rating`, exported as `genre`, `releasedate` and `rating`.
+  - Genre: the primary genre (`principale` 1, otherwise the first), refined by a sub-genre that starts with `"<primary> / "`.
+  - Date: the user's regions, then `wor, us, eu, jp, ss`, then any region; anything invalid or before 1950 is dropped.
+  - Rating: `n/20`, printed like `0.8`; values over 20 are dropped.
+- **Scrape marker.**
+  - `GameEntry.scraped` is rendered as `<scrap name="ScreenScraper" date="…" />` (`export::es_timestamp`, UTC, validated).
+  - `gamelist::index_in` indexes markers as `scrap:<name>` → date.
+  - `merge_with` matches a marker by its `name` attribute and always refreshes it in place. Markers from other scrapers are untouched.
+  - Fill treats a ScreenScraper marker as done. Media-only runs neither write nor honour it.
+- **Docs.** README (folder table, Fill and marker, exported fields) and `docs/architecture.md` (profiles, arcade).
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass on Linux: 46 tests. New tests:
+- `systems::tests::{folders_are_unique_and_lowercase, identities}`
+- `metadata::tests::genre_date_and_rating_use_emulationstation_formats`
+- `export::tests::timestamps_match_emulationstation`
+- `tests/engine.rs::marker_metadata_arcade_and_new_systems`, which covers marker write, Fill skip, Replace refresh, media-only, the other scraper's marker, arcade set lookup and wswanc discovery.
 
 ---
 

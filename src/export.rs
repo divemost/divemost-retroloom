@@ -14,6 +14,45 @@ pub struct GameEntry {
     pub marquee: Option<String>,
     pub video: Option<String>,
     pub fanart: Option<String>,
+    /// Scrape time for `<scrap name="ScreenScraper" date="…"/>`, as made by [`es_timestamp`].
+    pub scraped: Option<String>,
+}
+
+/// The scraper name EmulationStation records in `<scrap name="…">`.
+pub const SCRAPER: &str = "ScreenScraper";
+
+/// EmulationStation's `%Y%m%dT%H%M%S` for Unix seconds, in UTC. EmulationStation
+/// reads it as local time, so the marker can be off by the UTC offset; it only
+/// records that a game was looked up.
+pub fn es_timestamp(secs: u64) -> String {
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let rem = secs % 86_400;
+    format!(
+        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60
+    )
+}
+
+fn valid_timestamp(value: &str) -> bool {
+    value.len() == 15
+        && value.bytes().enumerate().all(|(i, b)| {
+            if i == 8 {
+                b == b'T'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
 }
 
 pub(crate) fn relative(value: &str) -> io::Result<String> {
@@ -82,6 +121,9 @@ pub fn render(entries: &[GameEntry]) -> io::Result<String> {
             ("developer", &game.metadata.developer),
             ("publisher", &game.metadata.publisher),
             ("players", &game.metadata.players),
+            ("genre", &game.metadata.genre),
+            ("releasedate", &game.metadata.release_date),
+            ("rating", &game.metadata.rating),
         ] {
             if let Some(value) = value {
                 element(&mut xml, tag, value);
@@ -98,6 +140,17 @@ pub fn render(entries: &[GameEntry]) -> io::Result<String> {
             if let Some(value) = value {
                 element(&mut xml, tag, &relative(value)?);
             }
+        }
+        if let Some(date) = &game.scraped {
+            if !valid_timestamp(date) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Invalid scrape date",
+                ));
+            }
+            xml.push_str(&format!(
+                "    <scrap name=\"{SCRAPER}\" date=\"{date}\" />\n"
+            ));
         }
         xml.push_str("  </game>\n");
     }
@@ -124,6 +177,14 @@ mod tests {
         assert!(relative("../other/game.zip").is_err());
         assert!(relative("C:/game.zip").is_err());
         assert_eq!(relative("game.zip").unwrap(), "./game.zip");
+    }
+    #[test]
+    fn timestamps_match_emulationstation() {
+        assert_eq!(es_timestamp(0), "19700101T000000");
+        assert_eq!(es_timestamp(951_868_800), "20000301T000000");
+        assert_eq!(es_timestamp(1_709_210_096), "20240229T123456");
+        assert!(valid_timestamp(&es_timestamp(4_102_444_799)));
+        assert!(!valid_timestamp("2024-02-29"));
     }
     #[test]
     fn preserves_existing_gamelist() {

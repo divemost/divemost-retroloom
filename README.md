@@ -32,31 +32,29 @@ The log shows UTC time, lookup method, HTTP status, content type, timing, retrie
 1. Close EmulationStation, mount the share on the computer and open or drop the folder containing the system folders. Selecting its parent also works if it contains a `roms` subdirectory. System filters and search determine the batch scope. Select a filename for individual controls.
 2. Under **Settings**, enter your own ScreenScraper username and password and officially issued developer ID and password. **Save to keyring** stores the complete account in Windows Credential Manager, macOS Keychain or Linux Secret Service. **Test saved account** checks those saved values. A locked or missing vault blocks use. There is no plaintext fallback.
 3. Select English or Dutch with English fallback. Set ordered region codes such as `eu,wor,us,jp`, choose media and optionally specify the preferred width. The closest reported width wins within a region and type. Uncheck all artwork for metadata only. **Media only** updates listed games without changing descriptions or names. Filename fallback is opt-in and less reliable.
-4. Choose **Skip listed**, **Fill gaps** (default), or **Replace scraped fields**. Fill skips a listed game once it has a name, a description and every selected media type; developer, publisher and players aren't required because ScreenScraper often lacks them. Fill also repairs local references to missing files. A media type that can't be downloaded or validated is skipped and noted in the game's status; the game's metadata is still saved. Quota and account errors still stop the batch. Replace updates supplied fields and references, keeping the original media files. Use **Preview XML** for a dry run. This queries ScreenScraper and consumes quota but makes no library writes or media downloads. The preview shows metadata XML up to 256 KiB and lists proposed media types in game status.
+4. Choose **Skip listed**, **Fill gaps** (default), or **Replace scraped fields**. Fill skips a listed game that already has a `<scrap name="ScreenScraper">` marker (written by Retroloom or by KNULLI's own scraper), or that has a name, a description and every selected media type. Developer, publisher and players aren't required because ScreenScraper often lacks them. Every saved scrape writes or refreshes that marker, except in **Media only** mode, which also ignores it. To add a newly selected media type to marked games, use **Media only** with **Fill gaps**. Fill also repairs local references to missing files. A media type that can't be downloaded or validated is skipped and noted in the game's status; the game's metadata is still saved. Quota and account errors still stop the batch. Replace updates supplied fields and references, keeping the original media files. Use **Preview XML** for a dry run. This queries ScreenScraper and consumes quota but makes no library writes or media downloads. The preview shows metadata XML up to 256 KiB and lists proposed media types in game status.
 5. For ambiguous entries, select the game, choose the archive member or provider match and run it again. Confirm **Scrape and save** to write. Previewing and saving are separate requests. Pause takes effect between operations. Cancellation discards the current system's uncommitted XML. Earlier systems and completed downloads remain. Use **Retry failed** or rescan with **Fill gaps** after interruptions.
 6. Review the summary, safely eject the card and refresh game lists on the handheld.
 
 ### Folder mappings
 
-| System folder | Raw extensions |
-| --- | --- |
-| gba, gb, gbc | corresponding folder name |
-| nes | nes, fds |
-| snes | sfc, smc |
-| megadrive | md, gen, bin |
-| atari2600 | a26, bin |
-| gamegear | gg, bin |
-| mastersystem | sms, bin |
-| n64 | z64, n64, v64 |
-| nds | nds, bin |
+Folder names and extensions follow KNULLI's `es_systems.yml`. The table lives in `src/systems.rs`, which is laid out so other firmware can get its own profile later.
 
-Use comma-separated aliases like `advance=gba,genesis=megadrive` and rescan. Discovery goes up to 32 levels deep. PSX CUE, CHD, PBP and M3U are listed for reference. Disc sets and their BIN tracks are excluded from identification. See [mapping evidence](docs/architecture.md).
+| Identification | System folders (ScreenScraper ID) |
+| --- | --- |
+| Cartridge: hashes the ROM, or the ROM inside ZIP, 7z or gzip | nes (3), fds (106), snes (4), n64 (14), gb (9), gbc (10), gba (12), nds (15), virtualboy (11), pokemini (211), sg1000 (109), mastersystem (2), megadrive (1), sega32x (19), gamegear (21), pcengine (31), supergrafx (105), ngp (25), ngpc (82), wswan (45), wswanc (46), atari2600 (26), atari5200 (40), atari7800 (41), lynx (28), colecovision (48), msx1 (113), msx2 (116) |
+| Arcade: looks up the set name, e.g. `sf2.zip`, without hashing | mame (75), fbneo (75), arcade (75), neogeo (142) |
+| Disc: listed for reference, never scraped | psx (57), segacd (20), megacd (20), pcenginecd (114) |
+
+Raw ROM extensions per folder are in `src/systems.rs`. `.fds` files belong in `fds`, not `nes`.
+
+Use comma-separated aliases like `advance=gba,genesis=megadrive` and rescan. Discovery goes up to 32 levels deep. Disc images (CUE, CHD, PBP, M3U and others) are listed for reference. Disc sets and their BIN tracks are excluded from identification. See [mapping evidence](docs/architecture.md).
 
 Raw, ZIP (stored or Deflate), supported 7z streams and single-member gzip such as `game.gba.gz` are hashed in memory using streaming reads. Maximum input and expanded sizes are 512 MiB each, with up to 4,096 entries. ZIP64, encrypted archives, nested compression and unsupported codecs are excluded. The exported path always names the original file. Launcher support for individual file types, especially gzip, varies by firmware.
 
 ### Export and recovery
 
-The KNULLI/Batocera profile writes relative paths into each system's `gamelist.xml`. Screenshot, 2D cover, 3D cover, logo, fanart and video map to `image`, `thumbnail`, `boxart`, `marquee`, `fanart` and `video`. PNG and JPEG are decoded under size limits. MP4 validation checks container and video track structure, without testing playback. Images are limited to 16 MiB and video to 128 MiB. Identical bytes reuse the same file under `images` or `videos`.
+The KNULLI/Batocera profile writes relative paths into each system's `gamelist.xml`. Metadata covers `name`, `desc`, `developer`, `publisher`, `players`, `genre` (primary genre, refined by a matching sub-genre), `releasedate` (`YYYYMMDDT000000`; a missing month or day becomes 01) and `rating` (ScreenScraper's score out of 20 as 0–1). The scrape marker's date is written in UTC; KNULLI reads it as local time. Screenshot, 2D cover, 3D cover, logo, fanart and video map to `image`, `thumbnail`, `boxart`, `marquee`, `fanart` and `video`. PNG and JPEG are decoded under size limits. MP4 validation checks container and video track structure, without testing playback. Images are limited to 16 MiB and video to 128 MiB. Identical bytes reuse the same file under `images` or `videos`.
 
 Existing XML must be UTF-8, at most 32 MiB, with a gameList root and no DTD. Relative paths are matched directly. Absolute paths that pass through `/roms/<folder>/`, as written by Skyscraper and similar tools, are matched to the same game. Other entries that can't be resolved, and later duplicates of a path, are kept unchanged and never edited. Unknown fields, play history, favorites, hidden status and comments are preserved. Each changed existing document gets a uniquely named `gamelist-*.bak` before staged replacement. The new XML is staged as `.gamelist-staging-*.tmp`; a leftover staging file is never a backup. The Backups menu lists the paths. If power or media removal interrupts a write, stop all writers, copy the folder to safety, inspect the current XML and backups and restore a verified prior copy as `gamelist.xml` if needed. Do not rely on removable storage for the only copy. Concurrent outside changes, untrusted mounts and physical removal during writes are unsafe.
 

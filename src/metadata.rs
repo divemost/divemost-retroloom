@@ -7,6 +7,11 @@ pub struct GameMetadata {
     pub developer: Option<String>,
     pub publisher: Option<String>,
     pub players: Option<String>,
+    pub genre: Option<String>,
+    /// EmulationStation date, `YYYYMMDDT000000`.
+    pub release_date: Option<String>,
+    /// 0 to 1, as EmulationStation stores it (ScreenScraper's 16/20 becomes `0.8`).
+    pub rating: Option<String>,
 }
 
 fn string(value: Option<&Value>) -> Option<String> {
@@ -46,6 +51,60 @@ fn any(value: Option<&Value>, field: &str) -> Option<String> {
         .find_map(|entry| string(entry.get(field)))
 }
 
+/// Primary genre in the preferred language, refined by a matching sub-genre
+/// (`Action` + `Action / Platform` gives `Action / Platform`).
+fn genre(game: &Value, language: &str) -> Option<String> {
+    let genres = game.get("genres")?.as_array()?;
+    let name = |g: &Value| localized(g.get("noms"), "text", "langue", &[language, "en"]);
+    let primary_flag = |g: &&Value| {
+        g.get("principale")
+            .is_some_and(|p| p.as_str() == Some("1") || p.as_u64() == Some(1))
+    };
+    let primary = genres
+        .iter()
+        .find(primary_flag)
+        .or_else(|| genres.first())
+        .and_then(name)?;
+    let refined = genres
+        .iter()
+        .filter(|g| !primary_flag(g))
+        .filter_map(name)
+        .find(|sub| sub.starts_with(&format!("{primary} / ")));
+    Some(refined.unwrap_or(primary))
+}
+
+/// `1991-06-23`, `1991-06` or `1991` to EmulationStation's `19910623T000000`.
+/// A missing month or day becomes 01, as EmulationStation's own parser does.
+fn es_date(text: &str) -> Option<String> {
+    let mut parts = text.trim().splitn(3, '-');
+    let year = parts.next().filter(|y| y.len() == 4)?;
+    let two = |p: Option<&str>, max: u32| -> Option<String> {
+        match p {
+            None => Some("01".into()),
+            Some(v) => {
+                let n: u32 = v.parse().ok().filter(|n| (1..=max).contains(n))?;
+                Some(format!("{n:02}"))
+            }
+        }
+    };
+    if !year.bytes().all(|b| b.is_ascii_digit()) || year < "1950" {
+        return None;
+    }
+    let month = two(parts.next(), 12)?;
+    let day = two(parts.next(), 31)?;
+    Some(format!("{year}{month}{day}T000000"))
+}
+
+/// ScreenScraper's 0–20 `note` to EmulationStation's 0–1 rating.
+fn rating(game: &Value) -> Option<String> {
+    let note = game.pointer("/note/text")?;
+    let value = note
+        .as_u64()
+        .or_else(|| note.as_str()?.trim().parse().ok())
+        .filter(|n| *n <= 20)?;
+    Some(format!("{}", value as f64 / 20.0))
+}
+
 pub fn normalize(game: &Value, language: &str, regions: &[&str]) -> GameMetadata {
     GameMetadata {
         // ScreenScraper often stores the canonical title only under region "ss".
@@ -56,6 +115,11 @@ pub fn normalize(game: &Value, language: &str, regions: &[&str]) -> GameMetadata
         developer: string(game.pointer("/developpeur/text")),
         publisher: string(game.pointer("/editeur/text")),
         players: string(game.pointer("/joueurs/text")),
+        genre: genre(game, language),
+        release_date: localized(game.get("dates"), "text", "region", regions)
+            .or_else(|| any(game.get("dates"), "text"))
+            .and_then(|d| es_date(&d)),
+        rating: rating(game),
     }
 }
 
@@ -84,6 +148,39 @@ mod tests {
             normalize(&other, "en", &["eu"]).name.as_deref(),
             Some("BR title")
         );
+    }
+    #[test]
+    fn genre_date_and_rating_use_emulationstation_formats() {
+        let game = serde_json::json!({
+            "genres": [
+                {"principale":"1","noms":[{"langue":"en","text":"Action"},{"langue":"nl","text":"Actie"}]},
+                {"principale":"0","noms":[{"langue":"en","text":"Action / Platform"}]},
+                {"principale":"0","noms":[{"langue":"en","text":"Puzzle"}]}
+            ],
+            "dates": [{"region":"us","text":"1991-06-23"},{"region":"jp","text":"1991"}],
+            "note": {"text":"16"}
+        });
+        let result = normalize(&game, "en", &["jp", "us"]);
+        assert_eq!(result.genre.as_deref(), Some("Action / Platform"));
+        assert_eq!(result.release_date.as_deref(), Some("19910101T000000"));
+        assert_eq!(result.rating.as_deref(), Some("0.8"));
+        assert_eq!(
+            normalize(&game, "nl", &["us"]).genre.as_deref(),
+            Some("Actie")
+        );
+        assert_eq!(
+            normalize(&game, "en", &["us"]).release_date.as_deref(),
+            Some("19910623T000000")
+        );
+        assert_eq!(es_date("1994-03").as_deref(), Some("19940301T000000"));
+        for bad in ["", "91", "1994-13", "1994-02-40", "abcd", "0000"] {
+            assert_eq!(es_date(bad), None, "{bad}");
+        }
+        assert_eq!(
+            rating(&serde_json::json!({"note":{"text":"20"}})).as_deref(),
+            Some("1")
+        );
+        assert_eq!(rating(&serde_json::json!({"note":{"text":"25"}})), None);
     }
     #[test]
     fn missing_metadata_is_not_fabricated() {

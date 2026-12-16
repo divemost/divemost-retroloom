@@ -16,24 +16,6 @@ pub struct Rom {
     pub path: PathBuf,
 }
 
-fn extensions(system: &str) -> &'static [&'static str] {
-    match system {
-        "n64" => &["z64", "n64", "v64", "zip", "7z", "gz"],
-        "nds" => &["nds", "bin", "zip", "7z", "gz"],
-        "gamegear" => &["gg", "bin", "zip", "7z", "gz"],
-        "mastersystem" => &["sms", "bin", "zip", "7z", "gz"],
-        "atari2600" => &["a26", "bin", "zip", "7z", "gz"],
-        "gba" => &["gba", "zip", "7z", "gz"],
-        "gb" => &["gb", "zip", "7z", "gz"],
-        "gbc" => &["gbc", "zip", "7z", "gz"],
-        "nes" => &["nes", "fds", "zip", "7z", "gz"],
-        "snes" => &["sfc", "smc", "zip", "7z", "gz"],
-        "megadrive" => &["md", "gen", "bin", "zip", "7z", "gz"],
-        "psx" => &["cue", "chd", "pbp", "m3u"],
-        _ => &[],
-    }
-}
-
 pub fn scan(root: &Path) -> io::Result<Vec<Rom>> {
     discover(root, &BTreeMap::new(), &AtomicBool::new(false))
 }
@@ -76,10 +58,9 @@ pub fn discover(
         }
         let system = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let system = aliases.get(&system).cloned().unwrap_or(system);
-        let allowed = extensions(&system);
-        if allowed.is_empty() {
+        let Some(profile) = crate::systems::find(&system) else {
             continue;
-        }
+        };
         for item in walkdir::WalkDir::new(entry.path())
             .max_depth(32)
             .into_iter()
@@ -96,7 +77,7 @@ pub fn discover(
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if allowed.contains(&ext.as_str()) {
+            if profile.accepts(&ext) {
                 result.push(Rom {
                     system: system.clone(),
                     path,
@@ -205,12 +186,12 @@ pub fn inspect(rom: &Rom, stop: &AtomicBool) -> io::Result<(Fingerprint, Vec<Can
         .and_then(|v| v.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let allowed = extensions(&rom.system);
-    if rom.system == "psx" || !allowed.contains(&ext.as_str()) {
-        return Err(io::Error::other(
-            "Unsupported format or disc set. Skipped without hashing.",
-        ));
-    }
+    use crate::systems::Identity;
+    let profile = crate::systems::find(&rom.system)
+        .filter(|p| p.identity != Identity::Disc && p.accepts(&ext))
+        .ok_or_else(|| {
+            io::Error::other("Unsupported format or disc set. Skipped without hashing.")
+        })?;
     if !safe(&rom.path) {
         return Err(io::Error::other("Unsafe ROM path"));
     }
@@ -219,20 +200,26 @@ pub fn inspect(rom: &Rom, stop: &AtomicBool) -> io::Result<(Fingerprint, Vec<Can
         return Err(io::Error::other("ROM exceeds 512 MiB"));
     }
     let container = fingerprint_reader(file, archives::MAX_BYTES, stop)?;
-    let internal: Vec<_> = allowed
-        .iter()
-        .copied()
-        .filter(|e| !matches!(*e, "zip" | "7z" | "gz"))
-        .collect();
+    let internal = profile.extensions;
+    // Arcade sets are identified by name. Their archive is the game, not a wrapper.
     let members = match ext.as_str() {
-        "zip" | "7z" => archives::members(&rom.path, &internal, ext == "7z", stop)?,
+        _ if profile.identity == Identity::Arcade => {
+            return Ok((
+                container.clone(),
+                vec![Candidate {
+                    member: None,
+                    fingerprint: container,
+                }],
+            ));
+        }
+        "zip" | "7z" => archives::members(&rom.path, internal, ext == "7z", stop)?,
         "gz" => {
             let name = rom
                 .path
                 .file_stem()
                 .and_then(|v| v.to_str())
                 .unwrap_or_default();
-            if !archives::supported(name, &internal) {
+            if !archives::supported(name, internal) {
                 return Err(io::Error::other(
                     "Use a supported inner extension before .gz",
                 ));

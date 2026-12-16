@@ -115,7 +115,16 @@ pub fn index_in(xml: &str, folder: Option<&str>) -> io::Result<Index> {
             let fields = n
                 .children()
                 .filter(|f| f.is_element() && f.tag_name().namespace().is_none())
-                .filter_map(|f| Some((f.tag_name().name().to_owned(), f.text()?.trim().to_owned())))
+                .filter_map(|f| {
+                    // `<scrap name="ScreenScraper" date="…"/>` is indexed as `scrap:ScreenScraper`.
+                    if f.has_tag_name("scrap") {
+                        return Some((
+                            format!("scrap:{}", f.attribute("name")?),
+                            f.attribute("date")?.to_owned(),
+                        ));
+                    }
+                    Some((f.tag_name().name().to_owned(), f.text()?.trim().to_owned()))
+                })
                 .collect();
             (key, fields)
         })
@@ -150,16 +159,22 @@ pub(crate) fn merge_with(
         {
             let tag = field.tag_name().name();
             let fragment = &additions[field.range()];
-            if let Some(prev) = old
-                .children()
-                .find(|n| n.tag_name().namespace().is_none() && n.has_tag_name(tag))
-            {
-                if prev
-                    .text()
-                    .is_none_or(|v| v.trim().is_empty() || replace(tag, v.trim()))
-                    && prev.attributes().len() == 0
-                    && prev.children().all(|n| n.is_text())
-                {
+            // Scrape markers are matched by scraper name and always refreshed.
+            let marker = tag == "scrap";
+            if let Some(prev) = old.children().find(|n| {
+                n.tag_name().namespace().is_none()
+                    && n.has_tag_name(tag)
+                    && (!marker || n.attribute("name") == field.attribute("name"))
+            }) {
+                let editable = if marker {
+                    prev.children().all(|n| n.is_text())
+                } else {
+                    prev.text()
+                        .is_none_or(|v| v.trim().is_empty() || replace(tag, v.trim()))
+                        && prev.attributes().len() == 0
+                        && prev.children().all(|n| n.is_text())
+                };
+                if editable {
                     edits.push((prev.range(), fragment.to_owned()));
                 }
             } else {

@@ -346,3 +346,120 @@ async fn rom_listed_under_unmatched_path_is_not_duplicated() {
     assert_eq!((summary.skipped, summary.systems_written), (1, 0));
     assert_eq!(gamelist::read(&dir).unwrap().unwrap(), original);
 }
+
+struct Rich;
+impl Provider for Rich {
+    async fn game(
+        &self,
+        system: &str,
+        name: &str,
+        hash: Option<&Fingerprint>,
+    ) -> Result<Value, ApiError> {
+        if system == "mame" {
+            // Arcade sets are looked up by set name only.
+            assert_eq!((name, hash), ("sf2.zip", None));
+        } else {
+            assert!(hash.is_some());
+        }
+        Ok(json!({
+            "noms":[{"region":"wor","text":"Rich"}],
+            "genres":[{"principale":"1","noms":[{"langue":"en","text":"Shooter"}]}],
+            "dates":[{"region":"wor","text":"1992-03-01"}],
+            "note":{"text":"15"}
+        }))
+    }
+    async fn media(&self, _: &str, _: bool) -> Result<Vec<u8>, ApiError> {
+        unreachable!("no media requested")
+    }
+}
+
+#[tokio::test]
+async fn marker_metadata_arcade_and_new_systems() {
+    let d = tempfile::tempdir().unwrap();
+    let wsc = d.path().join("wswanc");
+    let mame = d.path().join("mame");
+    fs::create_dir(&wsc).unwrap();
+    fs::create_dir(&mame).unwrap();
+    fs::write(wsc.join("a.wsc"), b"abc").unwrap();
+    fs::write(wsc.join("b.wsc"), b"abd").unwrap();
+    // A set archive of chip dumps: no cartridge extension inside.
+    let mut zip = zip::ZipWriter::new(fs::File::create(mame.join("sf2.zip")).unwrap());
+    zip.start_file("sf2.03c", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    std::io::Write::write_all(&mut zip, b"chip").unwrap();
+    zip.finish().unwrap();
+    // Another scraper's marker must survive.
+    fs::write(
+        wsc.join("gamelist.xml"),
+        "<gameList><game><path>./b.wsc</path><name>B</name><scrap name=\"TheGamesDB\" date=\"20200101T000000\" /></game></gameList>",
+    )
+    .unwrap();
+    let roms = roms::scan(d.path()).unwrap();
+    assert_eq!(roms.len(), 3);
+    let ctl = Control::default();
+    let mut options = Options {
+        kinds: vec![],
+        preview: false,
+        ..Default::default()
+    };
+    let summary = run(d.path(), &roms, &Rich, &options, &ctl, |_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        (summary.prepared, summary.failed, summary.systems_written),
+        (3, 0, 2)
+    );
+    let xml = gamelist::read(&wsc).unwrap().unwrap();
+    for part in [
+        "<genre>Shooter</genre>",
+        "<releasedate>19920301T000000</releasedate>",
+        "<rating>0.75</rating>",
+        "<scrap name=\"ScreenScraper\" date=\"",
+        "<scrap name=\"TheGamesDB\" date=\"20200101T000000\" />",
+    ] {
+        assert!(xml.contains(part), "{part}");
+    }
+    assert!(
+        gamelist::read(&mame)
+            .unwrap()
+            .unwrap()
+            .contains("<name>Rich</name>")
+    );
+
+    // Fill skips games with a ScreenScraper marker.
+    let again = run(d.path(), &roms, &Rich, &options, &ctl, |_| {})
+        .await
+        .unwrap();
+    assert_eq!((again.skipped, again.prepared), (3, 0));
+
+    // Replace refreshes the marker in place instead of adding a second one.
+    options.policy = Policy::Replace;
+    run(d.path(), &roms, &Rich, &options, &ctl, |_| {})
+        .await
+        .unwrap();
+    let xml = gamelist::read(&wsc).unwrap().unwrap();
+    assert_eq!(xml.matches("name=\"ScreenScraper\"").count(), 2);
+
+    // Media-only runs never claim a full scrape.
+    let fresh = tempfile::tempdir().unwrap();
+    let gba = fresh.path().join("gba");
+    fs::create_dir(&gba).unwrap();
+    fs::write(gba.join("a.gba"), b"abc").unwrap();
+    fs::write(
+        gba.join("gamelist.xml"),
+        "<gameList><game><path>./a.gba</path><name>Mine</name></game></gameList>",
+    )
+    .unwrap();
+    let media_only = Options {
+        media_only: true,
+        kinds: vec![MediaKind::Screenshot],
+        width: 320,
+        preview: false,
+        ..Default::default()
+    };
+    let games = roms::scan(fresh.path()).unwrap();
+    run(fresh.path(), &games, &Mock, &media_only, &ctl, |_| {})
+        .await
+        .unwrap();
+    assert!(!gamelist::read(&gba).unwrap().unwrap().contains("<scrap"));
+}

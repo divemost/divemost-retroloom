@@ -7,4 +7,5 @@ pub mod media;
 pub mod metadata;
 pub mod roms;
 pub mod screenscraper;
+pub mod systems;
 pub mod workflow;

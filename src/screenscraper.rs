@@ -367,21 +367,7 @@ impl Client {
     }
 }
 pub fn system_id(system: &str) -> Option<u32> {
-    match system {
-        "megadrive" => Some(1),
-        "nes" => Some(3),
-        "snes" => Some(4),
-        "gb" => Some(9),
-        "gbc" => Some(10),
-        "n64" => Some(14),
-        "nds" => Some(15),
-        "gamegear" => Some(21),
-        "mastersystem" => Some(2),
-        "atari2600" => Some(26),
-        "gba" => Some(12),
-        "psx" => Some(57),
-        _ => None,
-    }
+    crate::systems::find(system).map(|s| s.screenscraper)
 }
 #[cfg(test)]
 mod tests {

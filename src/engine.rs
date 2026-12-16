@@ -1,10 +1,11 @@
 //! Run on a worker thread with its own Tokio runtime. One writer per system.
 use crate::{
-    export::{GameEntry, relative},
+    export::{self, GameEntry, relative},
     gamelist, media,
     metadata::{self, MediaKind},
     roms::{self, Fingerprint, Rom, safe},
     screenscraper::{ApiError, Client, Credentials},
+    systems::{self, Identity},
 };
 use serde_json::Value;
 use std::{
@@ -237,13 +238,9 @@ struct Batch<'a, P, F> {
 }
 
 impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
-    async fn prepare(
-        &mut self,
-        rom: &Rom,
-        dir: &Path,
-        key: String,
-        existing: Option<&HashMap<String, String>>,
-    ) -> Result<GameEntry, Problem> {
+    /// Hash a cartridge ROM (or the chosen archive member) and look it up, falling
+    /// back to the archive hash and, when enabled, the filename.
+    async fn identify(&mut self, rom: &Rom) -> Result<(Value, bool, Option<PathBuf>), Problem> {
         let opt = self.settings;
         let ctl = self.control;
         let status = |text: String| Event::Progress(rom.path.clone(), text);
@@ -309,6 +306,37 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             .interruptible(lookup)
             .await
             .ok_or_else(|| Problem::Error("Cancelled".into()))??;
+        Ok((data, by_name, duplicate))
+    }
+
+    async fn prepare(
+        &mut self,
+        rom: &Rom,
+        dir: &Path,
+        key: String,
+        existing: Option<&HashMap<String, String>>,
+    ) -> Result<GameEntry, Problem> {
+        let opt = self.settings;
+        let ctl = self.control;
+        let status = |text: String| Event::Progress(rom.path.clone(), text);
+        let arcade = systems::find(&rom.system).is_some_and(|s| s.identity == Identity::Arcade);
+        let (data, by_name, duplicate) = if arcade {
+            // Arcade sets are identified by their canonical set name (`sf2.zip`).
+            let set = rom
+                .path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or_else(|| Problem::Error("Invalid filename".into()))?;
+            (self.send)(status("Identifying arcade set…".into()));
+            ctl.log.note("Arcade set. Looking up the set name.");
+            let data = ctl
+                .interruptible(self.provider.game(&rom.system, set, None))
+                .await
+                .ok_or_else(|| Problem::Error("Cancelled".into()))??;
+            (data, false, None)
+        } else {
+            self.identify(rom).await?
+        };
         let regions: Vec<_> = opt
             .regions
             .split(',')
@@ -352,6 +380,14 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         let mut entry = GameEntry {
             rom: key,
             metadata: metadata::normalize(data, &opt.language, &regions),
+            // Media-only runs leave metadata alone, so they don't claim a full scrape.
+            scraped: (!opt.media_only).then(|| {
+                export::es_timestamp(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs()),
+                )
+            }),
             ..Default::default()
         };
         let mut note = entry
@@ -361,7 +397,9 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
             .ok_or(ApiError::InvalidResponse(
                 "No game title for the preferred or fallback regions.",
             ))?;
-        ctl.log.note(if by_name {
+        ctl.log.note(if arcade {
+            "Game metadata accepted after set name lookup."
+        } else if by_name {
             "Matched by filename. Verify the title before saving."
         } else {
             "Game metadata accepted after hash lookup."
@@ -374,6 +412,9 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
         }
         if by_name {
             note.push_str(" · filename match")
+        }
+        if arcade {
+            note.push_str(" · arcade set")
         }
         if let Some(path) = duplicate {
             note.push_str(&format!(" · duplicate of {}", path.display()))
@@ -494,20 +535,25 @@ pub async fn run(
                 ));
                 continue;
             }
-            let done = existing.is_some_and(|fields| {
-                // Developer, publisher and players are often absent on ScreenScraper.
-                // Requiring them would query those games again on every Fill run.
-                let metadata_complete = settings.media_only
-                    || ["name", "desc"]
-                        .iter()
-                        .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
-                metadata_complete
-                    && settings.kinds.iter().all(|kind| {
-                        fields
-                            .get(kind.tag())
-                            .is_some_and(|path| contained(&dir, path))
-                    })
-            });
+            // A ScreenScraper marker (written by Retroloom or by EmulationStation's
+            // scraper) means the game was already looked up. Media-only runs ignore it.
+            let marked = !settings.media_only
+                && existing.is_some_and(|f| f.contains_key(&format!("scrap:{}", export::SCRAPER)));
+            let done = marked
+                || existing.is_some_and(|fields| {
+                    // Developer, publisher and players are often absent on ScreenScraper.
+                    // Requiring them would query those games again on every Fill run.
+                    let metadata_complete = settings.media_only
+                        || ["name", "desc"]
+                            .iter()
+                            .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
+                    metadata_complete
+                        && settings.kinds.iter().all(|kind| {
+                            fields
+                                .get(kind.tag())
+                                .is_some_and(|path| contained(&dir, path))
+                        })
+                });
             if (existing.is_some() && settings.policy == Policy::Skip)
                 || (settings.policy == Policy::Fill && done)
                 || (settings.media_only && existing.is_none())
