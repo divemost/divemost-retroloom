@@ -27,8 +27,9 @@ keyring = {version = "3", features = ["windows-native","apple-native","sync-secr
 openh264 = "0.9.10"
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4"] }
 miniaudio = { version = "0.12.2", package = "om-fork-miniaudio", default-features = false }
-# Local time for the API log.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Local time for the API log and for log and backup file names. Bundles the
+# time zone database on Windows; elsewhere it reads the system's.
+jiff = "1.1"
 # The Documents folder for backups and logs.
 dirs = "6"
 [dev-dependencies]

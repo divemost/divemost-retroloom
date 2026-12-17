@@ -42,15 +42,29 @@ pub struct Entry {
 impl Entry {
     /// The entry's time of day, in the computer's time zone or in UTC.
     pub fn clock(&self, utc: bool) -> String {
-        let at = chrono::DateTime::<chrono::Utc>::from(self.at);
-        if utc {
-            at.format("%H:%M:%S").to_string()
+        let zone = if utc {
+            jiff::tz::TimeZone::UTC
         } else {
-            at.with_timezone(&chrono::Local)
-                .format("%H:%M:%S")
-                .to_string()
-        }
+            jiff::tz::TimeZone::system()
+        };
+        zoned(self.at, zone).strftime("%H:%M:%S").to_string()
     }
+}
+
+/// `at` in `zone`. Times outside jiff's range (years beyond ±9999) can't come
+/// from the clock; they show as the Unix epoch rather than failing.
+fn zoned(at: SystemTime, zone: jiff::tz::TimeZone) -> jiff::ZonedDateTime {
+    jiff::Timestamp::try_from(at)
+        .unwrap_or_default()
+        .to_zoned_datetime(zone)
+}
+
+/// The computer's local time now, formatted for file names such as
+/// `retroloom-2026-12-17_14-03-09.log`.
+pub fn file_stamp() -> String {
+    jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%d_%H-%M-%S")
+        .to_string()
 }
 
 /// The last [`CAPACITY`] entries in memory, plus every entry appended to the
@@ -67,12 +81,12 @@ impl ApiLog {
         let entry = Arc::new(Entry { at, level, text });
         if let Some(file) = self.file.lock().unwrap().as_mut() {
             use std::io::Write;
-            let at = chrono::DateTime::<chrono::Local>::from(at);
+            let at = zoned(at, jiff::tz::TimeZone::system());
             // A full disk only loses log lines, never the scrape.
             let _ = writeln!(
                 file,
                 "{}  {:8}  {}",
-                at.format("%Y-%m-%d %H:%M:%S %:z"),
+                at.strftime("%Y-%m-%d %H:%M:%S %:z"),
                 level.label(),
                 entry.text
             )
@@ -231,6 +245,27 @@ mod tests {
             startup_text(None, ms(400)),
             "Startup  ·  Window ready 400 ms after Retroloom's code started"
         );
+    }
+    /// The formats chrono used to write, kept when moving to jiff: the saved
+    /// log line's date, time and `+HH:MM` offset, and file-name stamps.
+    #[test]
+    fn log_and_file_name_times_keep_their_formats() {
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3661);
+        let east = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
+        let west = jiff::tz::TimeZone::fixed(jiff::tz::offset(-5));
+        let line = |zone| {
+            zoned(at, zone)
+                .strftime("%Y-%m-%d %H:%M:%S %:z")
+                .to_string()
+        };
+        assert_eq!(line(east), "1970-01-01 03:01:01 +02:00");
+        assert_eq!(line(west), "1969-12-31 20:01:01 -05:00");
+        let stamp = file_stamp();
+        let shape: String = stamp
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '9' } else { c })
+            .collect();
+        assert_eq!(shape, "9999-99-99_99-99-99", "{stamp}");
     }
     #[test]
     fn times_show_in_utc_or_local_time() {

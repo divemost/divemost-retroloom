@@ -279,7 +279,7 @@ fn back_up(backups: &Backups, dir: &Path, xml: &str) -> io::Result<PathBuf> {
     }
     let folder = backups.dir.join(folder_label(dir));
     std::fs::create_dir_all(&folder)?;
-    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let stamp = crate::api_log::file_stamp();
     let mut n = 1;
     let (path, mut file) = loop {
         let name = if n == 1 {

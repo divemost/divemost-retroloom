@@ -28,8 +28,29 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
 16. **Linux and macOS builds.** Packaged by `unix.yml` (see "Linux and macOS builds"). They still need a person to try them on a real Mac and a Linux desktop: the window, fonts, the file chooser, the keyring, video playback and the macOS Gatekeeper flow. The macOS app isn't notarized; notarization needs an Apple Developer ID.
-17. **Unmaintained dependencies.** `cargo audit` warns that `chrono` (RUSTSEC-2026-0543), which Retroloom uses for local times in the API log (`src/api_log.rs`), and zbus_names, zvariant and zvariant_derive (via rfd and keyring) are unmaintained. There are no vulnerabilities. Consider replacing chrono, e.g. with `jiff` or `time`.
+17. **Unmaintained dependencies.** chrono was replaced by jiff ("Replace chrono with jiff"). `cargo audit` still warns about zvariant, zvariant_derive and zbus_names. Version 5 comes through eframe → accesskit (Linux screen readers) and goes away when egui moves to zbus 6. Version 4 is only in the lockfile (keyring's optional secret-service backend) and is never built. There are no vulnerabilities.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · Replace chrono with jiff
+
+The owner asked to "Replace chrono with jiff for the local times (keep the same formats)" after `cargo audit` flagged chrono as unmaintained (RUSTSEC-2026-0543).
+
+- **Code:**
+  - `jiff = "1.1"`, default features: system time zone, `/usr/share/zoneinfo` on Unix, a bundled tzdb on Windows.
+  - In `src/api_log.rs`, `Entry::clock` and the saved log line go through `zoned(at, zone)`: `Timestamp::try_from(SystemTime)`, falling back to the epoch for times outside jiff's range, then `to_zoned_datetime`. The formats are unchanged: `%H:%M:%S`, and `%Y-%m-%d %H:%M:%S %:z`.
+  - The new `api_log::file_stamp()` (`%Y-%m-%d_%H-%M-%S`) names log files (`main.rs`) and backups (`gamelist.rs`).
+  - jiff 1.x names differ from 0.2: `ZonedDateTime` and `to_zoned_datetime`.
+- **Lockfile:** chrono, iana-time-zone and iana-time-zone-haiku removed; jiff, jiff-core, jiff-static, jiff-tzdb and jiff-tzdb-platform added, all 1.1.1/1.0.0. Nothing else moved.
+  - `~/.cargo` is read-only in this sandbox, so the lock was resolved with `CARGO_HOME=$TMPDIR/…` and crates.io access, and the project was then built `--offline` against the existing cache. Linux doesn't need the Windows-only tzdb crates.
+- **Windows:** a scratch crate using the same calls passes `cargo clippy --target x86_64-pc-windows-gnu -D warnings`, and its tree includes `jiff-tzdb-platform → jiff-tzdb`. On Linux it prints local time and follows `TZ`.
+- **Test:** `api_log::tests::log_and_file_name_times_keep_their_formats` covers fixed +02:00 and −05:00 zones and the stamp's shape.
+- **Checks:**
+  - `cargo fmt --check` OK; `cargo clippy --offline --locked --all-targets -- -D warnings` OK; `cargo test --offline --locked --all-targets` 95 passed.
+  - `cargo audit`: 0 vulnerabilities. The chrono warning is gone; the zvariant, zvariant_derive and zbus_names warnings remain (v5 via eframe/accesskit on Linux; v4 only in the lockfile, from keyring's optional async backend, never built).
+- **Not in the draft yet:** the 0.1.0-beta.1 draft run started before this change; rerun **Draft release** on `main` after pushing to include it.
+- **Committed locally:** not pushed.
 
 ---
 

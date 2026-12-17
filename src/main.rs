@@ -610,10 +610,7 @@ impl Desktop {
     /// in memory only, with a warning in the log itself.
     fn start_log_file(&mut self) {
         let folder = self.log_folder();
-        let name = format!(
-            "retroloom-{}.log",
-            chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
-        );
+        let name = format!("retroloom-{}.log", retroloom::api_log::file_stamp());
         let file =
             std::fs::create_dir_all(&folder).and_then(|_| std::fs::File::create(folder.join(name)));
         match file {
