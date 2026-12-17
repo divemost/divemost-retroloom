@@ -172,6 +172,8 @@ struct Desktop {
     review: bool,
     repair: Option<Repair>,
     collapsed: bool,
+    /// The library navigation is folded to a rail of icons.
+    nav_collapsed: bool,
     /// Green when the last account check worked, red when a saved account
     /// couldn't connect, gray when no account is saved (or not checked yet).
     connected: Option<bool>,
@@ -1383,6 +1385,60 @@ mod tests {
             1
         );
         assert!(!recent.contains(&PathBuf::from("/lib/1")));
+    }
+
+    /// Hiding either side panel slides it to its 46-point rail over a few
+    /// frames instead of jumping, and showing it slides it back.
+    #[test]
+    fn side_panels_slide_to_a_rail_and_back() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let mut app = Desktop {
+            systems: vec![("gba".into(), 5), ("nes".into(), 5)],
+            ..Default::default()
+        };
+        let frame = |app: &mut Desktop, t: f64| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.))),
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut edges = (0., 0.);
+            let mut output = ctx.run_ui(input, |ui| {
+                app.sidebar(ui, 1600.);
+                app.inspector(ui, 1600., true);
+                let rest = ui.available_rect_before_wrap();
+                edges = (rest.left(), 1600. - rest.right());
+            });
+            output.textures_delta.clear();
+            edges
+        };
+        let mut t = 0.;
+        let mut run = |app: &mut Desktop| {
+            (0..40)
+                .map(|_| {
+                    t += 1. / 60.;
+                    frame(app, t)
+                })
+                .collect::<Vec<_>>()
+        };
+        let open = *run(&mut app).last().unwrap();
+        assert!(open.0 > 170. && open.1 > 240., "{open:?}");
+        (app.nav_collapsed, app.collapsed) = (true, true);
+        let closing = run(&mut app);
+        let shut = *closing.last().unwrap();
+        // The rails are 46 points; a panel's separator line can take one off.
+        assert!(
+            (45.0..=46.).contains(&shut.0) && (45.0..=46.).contains(&shut.1),
+            "{shut:?}"
+        );
+        let between = |pick: fn(&(f32, f32)) -> f32, from: f32| {
+            closing.iter().map(pick).any(|x| x > 47. && x < from - 1.)
+        };
+        assert!(between(|e| e.0, open.0), "{closing:?}");
+        assert!(between(|e| e.1, open.1), "{closing:?}");
+        (app.nav_collapsed, app.collapsed) = (false, false);
+        assert_eq!(*run(&mut app).last().unwrap(), open);
     }
 
     #[test]

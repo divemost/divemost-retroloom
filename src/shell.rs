@@ -60,6 +60,33 @@ fn window_edges(ctx: &Context) {
     }
 }
 
+/// The icon for a system: a handheld for portable systems, a gamepad otherwise.
+fn system_icon(id: &str) -> &'static str {
+    if matches!(id, "gb" | "gbc" | "gba" | "nds" | "gamegear" | "lynx") {
+        ic::TABLET
+    } else {
+        ic::GAMEPAD_2
+    }
+}
+
+/// A navigation entry folded to its icon, named in the tooltip.
+fn rail_item(ui: &mut Ui, code: &str, tip: &str, selected: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(36., 36.), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, tip));
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(r, 5., ui.visuals().selection.bg_fill);
+        p.rect_filled(area(r, 0., 3.), 2., accent(ui));
+    } else if response.hovered() || response.has_focus() {
+        p.rect_filled(r, 5., ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    glyph(ui, r, code, 19., ui.visuals().text_color());
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tip)
+        .clicked()
+}
+
 fn nav(ui: &mut Ui, code: &str, name: &str, count: usize, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
@@ -362,75 +389,118 @@ impl Desktop {
             });
     }
 
+    /// The library navigation. Hiding it slides it into a rail that keeps the
+    /// scope and system icons, each named in its tooltip.
     pub fn sidebar(&mut self, ui: &mut Ui, w: f32) {
         let width = (w * 0.168).clamp(174., 282.);
-        Panel::left("library_navigation")
+        let fill = ui.visuals().panel_fill;
+        let rail = Panel::left("library_rail")
+            .exact_size(46.)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(5, 14)),
+            );
+        let full = Panel::left("library_navigation")
             .exact_size(width)
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(ui.visuals().panel_fill)
+                    .fill(fill)
                     .inner_margin(Margin::symmetric(8, 14)),
-            )
-            .show(ui, |ui| {
-                let mut next = None;
-                let (attention, missing) = self.counts.unwrap_or_default();
-                ui.spacing_mut().item_spacing.y = 4.;
+            );
+        let (attention, missing) = self.counts.unwrap_or_default();
+        let scopes = [
+            (Scope::All, ic::LAYOUT_GRID, "All games", self.rows.len()),
+            (
+                Scope::Attention,
+                ic::TRIANGLE_ALERT,
+                "Needs attention",
+                attention,
+            ),
+            (Scope::Missing, ic::IMAGE, "Missing artwork", missing),
+        ];
+        let systems: Vec<_> = self
+            .systems
+            .iter()
+            .map(|(id, n)| (id.clone(), system_icon(id), system_name(id), *n))
+            .collect();
+        let current = |scope: Scope| self.system.is_empty() && self.scope == scope;
+        let mut next = None;
+        let mut open = !self.nav_collapsed;
+        let mut flip = false;
+        Panel::show_switched(ui, &mut open, rail, full, |ui, expanded| {
+            ui.spacing_mut().item_spacing.y = 4.;
+            if !expanded {
+                if panel_toggle(ui, true, true, "Show library") {
+                    flip = true;
+                }
+                ui.add_space(6.);
                 ScrollArea::vertical()
+                    .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_space(10.);
-                            ui.label(title("Library", 16.).weak());
-                        });
-                        ui.add_space(5.);
-                        for (scope, symbol, name, n) in [
-                            (Scope::All, ic::LAYOUT_GRID, "All games", self.rows.len()),
-                            (
-                                Scope::Attention,
-                                ic::TRIANGLE_ALERT,
-                                "Needs attention",
-                                attention,
-                            ),
-                            (Scope::Missing, ic::IMAGE, "Missing artwork", missing),
-                        ] {
-                            if nav(
-                                ui,
-                                symbol,
-                                name,
-                                n,
-                                self.system.is_empty() && self.scope == scope,
-                            ) {
+                        for (scope, symbol, name, n) in scopes {
+                            if rail_item(ui, symbol, &format!("{name} · {n}"), current(scope)) {
                                 next = Some((scope, String::new()));
                             }
                         }
-                        ui.add_space(12.);
+                        ui.add_space(6.);
                         ui.separator();
-                        ui.add_space(10.);
-                        ui.horizontal(|ui| {
-                            ui.add_space(10.);
-                            ui.label(title("Systems", 16.).weak());
-                        });
-                        ui.add_space(4.);
-                        for (id, n) in &self.systems {
-                            let sym = if matches!(
-                                id.as_str(),
-                                "gb" | "gbc" | "gba" | "nds" | "gamegear" | "lynx"
-                            ) {
-                                ic::TABLET
-                            } else {
-                                ic::GAMEPAD_2
-                            };
-                            if nav(ui, sym, &system_name(id), *n, self.system == *id) {
+                        ui.add_space(6.);
+                        for (id, symbol, name, n) in &systems {
+                            if rail_item(ui, symbol, &format!("{name} · {n}"), self.system == *id)
+                            {
                                 next = Some((Scope::All, id.clone()));
                             }
                         }
                     });
-                if let Some((scope, system)) = next {
-                    self.scope = scope;
-                    self.system = system;
-                    self.reveal = true;
-                }
-            });
+                return;
+            }
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let header = ui
+                        .horizontal(|ui| {
+                            ui.add_space(10.);
+                            ui.label(title("Library", 16.).weak());
+                        })
+                        .response
+                        .rect;
+                    let hide = Rect::from_center_size(
+                        pos2(ui.max_rect().right() - 18., header.center().y),
+                        vec2(36., 36.),
+                    );
+                    if panel_toggle_at(ui, hide, true, false, "Hide library") {
+                        flip = true;
+                    }
+                    ui.add_space(5.);
+                    for (scope, symbol, name, n) in scopes {
+                        if nav(ui, symbol, name, n, current(scope)) {
+                            next = Some((scope, String::new()));
+                        }
+                    }
+                    ui.add_space(12.);
+                    ui.separator();
+                    ui.add_space(10.);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.);
+                        ui.label(title("Systems", 16.).weak());
+                    });
+                    ui.add_space(4.);
+                    for (id, symbol, name, n) in &systems {
+                        if nav(ui, symbol, name, *n, self.system == *id) {
+                            next = Some((Scope::All, id.clone()));
+                        }
+                    }
+                });
+        });
+        self.nav_collapsed = !open ^ flip;
+        if let Some((scope, system)) = next {
+            self.scope = scope;
+            self.system = system;
+            self.reveal = true;
+        }
     }
 }

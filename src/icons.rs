@@ -24,7 +24,6 @@ pub const PLAY: &str = "\u{e13f}";
 pub const ARROW_UP: &str = "\u{e04e}";
 pub const ARROW_DOWN: &str = "\u{e046}";
 pub const FILE_IMAGE: &str = "\u{e31c}";
-pub const CHEVRON_LEFT: &str = "\u{e072}";
 pub const CHEVRON_RIGHT: &str = "\u{e073}";
 pub const PAUSE: &str = "\u{e131}";
 pub const REPLAY: &str = "\u{e14b}";

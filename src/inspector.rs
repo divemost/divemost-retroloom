@@ -95,43 +95,17 @@ fn metadata(ui: &mut Ui, row: &Row) {
 
 impl Desktop {
     pub fn inspector(&mut self, ui: &mut Ui, w: f32, ready: bool) {
-        if self.collapsed {
-            Panel::right("details_rail")
-                .exact_size(46.)
-                .resizable(false)
-                .frame(Frame::new().fill(ui.visuals().panel_fill).inner_margin(5))
-                .show(ui, |ui| {
-                    let (r, response) = ui.allocate_exact_size(vec2(36., 184.), Sense::click());
-                    response.widget_info(|| {
-                        WidgetInfo::labeled(Role::Button, true, "Show game details")
-                    });
-                    if response.hovered() || response.has_focus() {
-                        ui.painter()
-                            .rect_filled(r, 5., ui.visuals().widgets.hovered.weak_bg_fill);
-                    }
-                    glyph(
-                        ui,
-                        Rect::from_min_size(r.min, vec2(36., 36.)),
-                        ic::CHEVRON_LEFT,
-                        20.,
-                        accent(ui),
-                    );
-                    rotated(
-                        ui,
-                        r.center() + vec2(0., 15.),
-                        "Show game details",
-                        bold(14.),
-                        ui.visuals().text_color(),
-                        std::f32::consts::FRAC_PI_2,
-                    );
-                    if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        self.collapsed = false;
-                    }
-                });
-            return;
-        }
+        let fill = ui.visuals().panel_fill;
+        let rail = Panel::right("details_rail")
+            .exact_size(46.)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(5, 14)),
+            );
         let max_width = (ui.available_width() - 440.).max(246.);
-        Panel::right("resizable_details")
+        let full = Panel::right("resizable_details")
             .default_size((w * 0.268).clamp(246., 470.))
             .size_range(246. ..=max_width)
             .resizable(true)
@@ -139,56 +113,66 @@ impl Desktop {
                 Frame::new()
                     .fill(ui.visuals().panel_fill)
                     .inner_margin(if w >= 1180. { 16 } else { 11 }),
-            )
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let handle = Rect::from_center_size(
-                    pos2(
-                        ui.max_rect().left() - if w >= 1180. { 16. } else { 11. },
-                        ui.max_rect().center().y,
-                    ),
-                    vec2(4., 40.),
-                );
-                ui.painter()
-                    .with_clip_rect(ui.ctx().content_rect())
-                    .rect_filled(handle, 2., ui.visuals().weak_text_color());
-                ui.horizontal(|ui| {
-                    ui.label(title("Game details", if w > 1260. { 23. } else { 19. }));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(
-                                Button::new(("Hide", icon(ic::CHEVRON_RIGHT)))
-                                    .frame_when_inactive(false),
-                            )
-                            .on_hover_text("Hide game details")
-                            .clicked()
-                        {
-                            self.collapsed = true;
-                        }
-                    });
-                });
-                let Some(i) = self.selected else {
-                    ui.weak("Select a game to see its details.");
-                    return;
-                };
-                let max_height = (ui.available_height() - 110.).max(125.);
-                ScrollArea::vertical()
-                    .id_salt(("details", i))
-                    .max_height((ui.available_height() - 46.).max(60.))
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        self.detail_content(ui, i, max_height, ready);
-                    });
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 38.],
-                        Button::new(title("Review game", 15.)).stroke(outline(ui)),
-                    )
-                    .clicked()
-                {
-                    self.review = true;
+            );
+        // Hiding slides the details out to a rail with a single show button.
+        let mut open = !self.collapsed;
+        let mut flip = false;
+        Panel::show_switched(ui, &mut open, rail, full, |ui, expanded| {
+            if !expanded {
+                if panel_toggle(ui, false, true, "Show game details") {
+                    flip = true;
                 }
+                return;
+            }
+            ui.set_width(ui.available_width());
+            let handle = Rect::from_center_size(
+                pos2(
+                    ui.max_rect().left() - if w >= 1180. { 16. } else { 11. },
+                    ui.max_rect().center().y,
+                ),
+                vec2(4., 40.),
+            );
+            ui.painter()
+                .with_clip_rect(ui.ctx().content_rect())
+                .rect_filled(handle, 2., ui.visuals().weak_text_color());
+            ui.horizontal(|ui| {
+                ui.label(title("Game details", if w > 1260. { 23. } else { 19. }));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            Button::new(("Hide", icon(ic::CHEVRON_RIGHT)))
+                                .frame_when_inactive(false),
+                        )
+                        .on_hover_text("Hide game details")
+                        .clicked()
+                    {
+                        flip = true;
+                    }
+                });
             });
+            let Some(i) = self.selected else {
+                ui.weak("Select a game to see its details.");
+                return;
+            };
+            let max_height = (ui.available_height() - 110.).max(125.);
+            ScrollArea::vertical()
+                .id_salt(("details", i))
+                .max_height((ui.available_height() - 46.).max(60.))
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    self.detail_content(ui, i, max_height, ready);
+                });
+            if ui
+                .add_sized(
+                    [ui.available_width(), 38.],
+                    Button::new(title("Review game", 15.)).stroke(outline(ui)),
+                )
+                .clicked()
+            {
+                self.review = true;
+            }
+        });
+        self.collapsed = !open ^ flip;
     }
     fn detail_content(&mut self, ui: &mut Ui, i: usize, max_height: f32, ready: bool) {
         let width = ui.available_width();
@@ -205,7 +189,11 @@ impl Desktop {
         let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let mut external = false;
         if self.tab == 3 {
-            if let Some(key) = row.asset(3) {
+            if self.collapsed {
+                // Sliding closed: the player has stopped, so don't start it again.
+                ui.painter()
+                    .rect_filled(r, 6., ui.visuals().extreme_bg_color);
+            } else if let Some(key) = row.asset(3) {
                 external = player::show(ui, r, &mut self.player, &self.root, &rom, key, ready);
             } else {
                 browser::placeholder(ui, r, "No video", false);

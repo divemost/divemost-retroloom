@@ -26,7 +26,31 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
+14. **System icons.** The owner wants an icon for every system so the collapsed left rail is clear. `shell::system_icon` only distinguishes handhelds (tablet) from the rest (gamepad). The Lucide subset has no console glyphs, so the icons would be drawn in code or added as images; the style is waiting on the owner.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · Sliding side panels with icon rails
+
+Branch `feat/foundation`. The owner asked:
+- for the game details to slide in and out "just like the api log", and the left panel too;
+- for an icon instead of the vertical "Show game details" text;
+- mid-task: keep the system icons visible on the collapsed left rail, with the system shown on hover;
+- mid-task: icons for every system, so each is clear. Not done yet; see Open item 14.
+
+- **Slide** (`src/shell.rs::sidebar`, `src/inspector.rs::inspector`): both panels use `Panel::show_switched`, with a 46-point rail as the collapsed panel and the full panel as the expanded one. This is egui's `animate_expansion`, the same 0.2 s animation the API log uses. The details panel stays resizable, so egui's drag-to-collapse (dragging below 246 points) now also hides it.
+- **Icons** (`src/theme.rs`):
+  - `panel_icon` draws Lucide's panel-left/-right open and close shapes; the font subset lacks them and re-subsetting isn't available.
+  - `panel_toggle` (allocated) and `panel_toggle_at` (placed over the Library header row without moving the layout) are 36-point buttons with no frame until hovered or focused, mint when they open a panel.
+  - The vertical text is gone, and `CHEVRON_LEFT` is no longer used, so it was removed.
+- **Left rail:** a show button, then the scope icons, a separator, and the system icons (`rail_item`). Each has its name and count in the tooltip and the accessible label, and the selected one keeps the selection fill and a mint strip. `Desktop::nav_collapsed` (not persisted, like `collapsed`) holds the state. `system_icon` is still the handheld/gamepad split.
+- **Video:** while the details slide closed, `detail_content` paints an empty frame instead of calling `player::show`, which would start playback again every frame (`collapsed` already drops the player).
+- **Test:** `side_panels_slide_to_a_rail_and_back` runs frames with time advancing and checks that both panels pass through in-between widths to the rail and back.
+- **Offscreen render:** a temporary software-rasterized render of both states was checked by eye and not committed.
+- **Docs:** DESIGN.md updated.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 91 passed.
+- **Committed locally:** not pushed.
 
 ---
 

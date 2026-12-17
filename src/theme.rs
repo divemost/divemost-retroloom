@@ -69,6 +69,77 @@ pub fn glyph(ui: &Ui, r: Rect, code: &str, size: f32, color: Color32) {
     ui.painter()
         .text(r.center(), Align2::CENTER_CENTER, code, symbol(size), color);
 }
+/// Lucide's panel-left/panel-right open and close icons, drawn because the
+/// bundled icon font subset lacks them. `left` is the panel's side; `opens`
+/// points the chevron into the panel, otherwise out of it.
+pub fn panel_icon(ui: &Ui, center: Pos2, size: f32, color: Color32, left: bool, opens: bool) {
+    let k = size / 24.;
+    let at = |x: f32, y: f32| {
+        let x = if left { x } else { 24. - x };
+        center + vec2(x - 12., y - 12.) * k
+    };
+    let stroke = Stroke::new((2. * k).max(1.), color);
+    let painter = ui.painter();
+    painter.rect_stroke(
+        Rect::from_two_pos(at(3., 3.), at(21., 21.)),
+        2. * k,
+        stroke,
+        StrokeKind::Middle,
+    );
+    painter.line_segment([at(9., 3.), at(9., 21.)], stroke);
+    let chevron = if opens {
+        [(14., 9.), (17., 12.), (14., 15.)]
+    } else {
+        [(16., 15.), (13., 12.), (16., 9.)]
+    };
+    painter.add(Shape::line(
+        chevron.iter().map(|&(x, y)| at(x, y)).collect(),
+        stroke,
+    ));
+}
+
+/// The square button that shows or hides a side panel: no frame until hovered
+/// or focused, mint when it opens the panel.
+pub fn panel_toggle(ui: &mut Ui, left: bool, opens: bool, label: &str) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(36., 36.), Sense::click());
+    paint_toggle(ui, r, response, left, opens, label)
+}
+
+/// [`panel_toggle`] placed over `r` without taking layout space, for a header row.
+pub fn panel_toggle_at(ui: &mut Ui, r: Rect, left: bool, opens: bool, label: &str) -> bool {
+    let response = ui.interact(
+        r,
+        ui.scope_id().with(("panel_toggle", label)),
+        Sense::click(),
+    );
+    paint_toggle(ui, r, response, left, opens, label)
+}
+
+fn paint_toggle(
+    ui: &Ui,
+    r: Rect,
+    response: Response,
+    left: bool,
+    opens: bool,
+    label: &str,
+) -> bool {
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(r, 5., ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let color = if opens {
+        accent(ui)
+    } else {
+        ui.visuals().text_color()
+    };
+    panel_icon(ui, r.center(), 20., color, left, opens);
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked()
+}
+
 pub fn install(ctx: &Context) {
     ctx.set_fonts(fonts(system_fonts()));
     ctx.all_styles_mut(|style| {
