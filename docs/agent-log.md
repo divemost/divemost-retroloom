@@ -41,7 +41,7 @@ Branch `feat/foundation`. The owner said: "I have Retroloom developer credential
 ### Verification
 
 `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 81 tests. The new ones are `screenscraper::developer_tests::a_typed_developer_id_wins_and_the_built_in_one_fills_in` and `the_built_in_developer_id_comes_back_unmasked`. The second test was also run with fake values in the two variables, and passed. A debug build made with those fake values doesn't contain them as plain text (`grep -a` found 0 matches).
-- **Owner action needed:** add the repository secrets `RETROLOOM_DEVID` and `RETROLOOM_DEVPASSWORD` (`gh secret set RETROLOOM_DEVID`, which asks for the value). Until then the Windows run shows the warning, and its build asks users for a developer ID.
+- **Secrets:** `RETROLOOM_DEVID` and `RETROLOOM_DEVPASSWORD` are Actions repository secrets. They were first added as Codespaces secrets by mistake, and run `50003287425` built without them (the warning showed). After they were re-added under Actions, run `50004857897` (workflow_dispatch on `60f7c5d`) passed them masked, logged "Building in the ScreenScraper developer ID" and had no warning. There is also an Actions secret `RETROLOOM_DEBUGPASSWORD` (ScreenScraper's developer debug password), which the owner added for possible later use. Nothing uses it, and `docs/security.md` still says debug parameters aren't used.
 - Not checked in the running app (no display here).
 
 ---
