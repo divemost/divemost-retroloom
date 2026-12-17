@@ -174,6 +174,9 @@ struct Desktop {
     collapsed: bool,
     /// The library navigation is folded to a rail of icons.
     nav_collapsed: bool,
+    /// When Retroloom's code started, and how long Windows spent before that;
+    /// logged once the first frame is drawn.
+    launched: Option<(std::time::Instant, Option<std::time::Duration>)>,
     /// Green when the last account check worked, red when a saved account
     /// couldn't connect, gray when no account is saved (or not checked yet).
     connected: Option<bool>,
@@ -1127,6 +1130,9 @@ impl eframe::App for Desktop {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some((started, before_main)) = self.launched.take() {
+            self.activity.log.startup(before_main, started.elapsed());
+        }
         self.poll(&ctx);
         if self.job.is_none()
             && self.confirm.is_none()
@@ -1286,7 +1292,49 @@ impl eframe::App for Desktop {
     }
 }
 
+/// When Windows created this process. The gap between this and `main` is
+/// time spent loading Retroloom before any of its code runs.
+#[cfg(windows)]
+fn process_started() -> Option<std::time::SystemTime> {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let zero = || FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (zero(), zero(), zero(), zero());
+    // SAFETY: the pseudo-handle from GetCurrentProcess needs no closing, and
+    // every pointer is to a live FILETIME on this stack frame.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    // 100-nanosecond ticks since 1601-01-01.
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    let since_unix = ticks.checked_sub(116_444_736_000_000_000)?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(since_unix.saturating_mul(100)))
+}
+
+#[cfg(not(windows))]
+fn process_started() -> Option<std::time::SystemTime> {
+    None
+}
+
 fn main() -> eframe::Result {
+    let launched = (
+        std::time::Instant::now(),
+        process_started().and_then(|t| std::time::SystemTime::now().duration_since(t).ok()),
+    );
     let _instance = match instance::acquire() {
         Ok(Some(file)) => file,
         Ok(None) => return Ok(()),
@@ -1325,6 +1373,7 @@ fn main() -> eframe::Result {
                         ..Default::default()
                     }),
                 info: "Ready · KNULLI / Batocera".into(),
+                launched: Some(launched),
                 ..Default::default()
             };
             app.logo = Some(cc.egui_ctx.load_texture(

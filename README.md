@@ -22,7 +22,7 @@ Version 0.1.0-alpha.4 · Windows and Linux · [GPL-3.0-only](LICENSE)
 **Windows:** download the latest Windows build from the [Windows alpha artifacts](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml?query=branch%3Afeat%2Ffoundation) page (sign in to GitHub, open the newest successful run, download **Retroloom-Windows-x64-alpha**). Extract it and run `target/installer/Retroloom-…-Setup.exe`, or start `target/release/retroloom.exe` without installing.
 
 - The installer is per user: no administrator rights, installed under your user's Programs folder with a Start menu entry.
-- Builds aren't code-signed yet, so Windows SmartScreen may warn the first time. Choose **More info → Run anyway**.
+- Builds aren't code-signed yet, so Windows SmartScreen may warn the first time. Choose **More info → Run anyway**. Windows also checks an unsigned program it hasn't seen before, so the installer and the first start of each new version can take several seconds to appear.
 - Only one Retroloom window runs at a time; open other libraries from it.
 - To uninstall, use **Settings → Apps → Installed apps**. Your library, backups and logs stay where they are.
 
@@ -102,6 +102,7 @@ If your folders have other names, add aliases under **Settings → Library & the
 - **The dot at the top is red.** A saved account couldn't connect. Check your internet connection, then **Settings → Account → Test saved account**. A gray dot means no account is saved yet.
 - **A game isn't found.** Rename it closer to its real title and turn on **Settings → Metadata → Try filename if hashes miss**. Then use **Review game → Preview changes** to check the match before saving. [This test library](docs/Retroloom-Filename-Test.zip?raw=true) shows how filename lookups behave.
 - **Something went wrong during a scrape.** Open **API log** at the bottom right. It shows every request, the response, timings, your remaining quota and errors. **Warnings & errors** filters it. The copy icon copies the log for a bug report; read it before sharing.
+- **The first start is slow.** Builds aren't code-signed yet, so Windows checks each new version before running it. Later starts are quick. The **Startup** line near the top of the API log shows how long Retroloom itself took to open its window.
 - **"Quota or request limit reached".** ScreenScraper limits requests per day. Wait until the next day, or check your limits on screenscraper.fr.
 
 ## Status

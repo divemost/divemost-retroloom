@@ -3,7 +3,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const CAPACITY: usize = 500;
@@ -120,6 +120,13 @@ impl ApiLog {
             format!("Game {index} of {total}  ·  System ID {id}"),
         );
     }
+    /// How long the window took to appear. `before_main` is the time Windows
+    /// spent between creating the process and running Retroloom's code; a
+    /// first start that feels slow while these numbers are small was held up
+    /// before the process existed (for example, by a malware scan).
+    pub fn startup(&self, before_main: Option<Duration>, window: Duration) {
+        self.push(Level::Info, startup_text(before_main, window));
+    }
     pub(crate) fn quota(&self, used: u64, limit: u64) {
         self.push(
             Level::Info,
@@ -194,9 +201,37 @@ impl ApiLog {
     }
 }
 
+fn startup_text(before_main: Option<Duration>, window: Duration) -> String {
+    let ms = |d: Duration| d.as_millis();
+    match before_main {
+        Some(before) => format!(
+            "Startup  ·  Window ready {} ms after the process started ({} ms before Retroloom's code ran)",
+            ms(before + window),
+            ms(before)
+        ),
+        None => format!(
+            "Startup  ·  Window ready {} ms after Retroloom's code started",
+            ms(window)
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_line_names_the_time_before_retroloom_ran() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            startup_text(Some(ms(40)), ms(400)),
+            "Startup  ·  Window ready 440 ms after the process started (40 ms before Retroloom's code ran)"
+        );
+        assert_eq!(
+            startup_text(None, ms(400)),
+            "Startup  ·  Window ready 400 ms after Retroloom's code started"
+        );
+    }
     #[test]
     fn times_show_in_utc_or_local_time() {
         let entry = Entry {

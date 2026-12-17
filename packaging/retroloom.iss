@@ -27,3 +27,7 @@ Source: "fonts\*.txt"; DestDir: "{app}\fonts"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Retroloom"; Filename: "{app}\retroloom.exe"
+
+[Run]
+; A "Launch Retroloom" tick box on the last page, ticked by default.
+Filename: "{app}\retroloom.exe"; Description: "Launch Retroloom"; Flags: nowait postinstall skipifsilent
