@@ -116,8 +116,6 @@ struct Desktop {
     logo: Option<TextureHandle>,
     prefs: Preferences,
     account: Credentials,
-    /// Show the developer fields although this build has a built-in developer ID.
-    own_developer: bool,
     settings: bool,
     settings_tab: usize,
     activity: log_panel::LogPanel,
@@ -650,7 +648,8 @@ impl Desktop {
     fn account_settings(&mut self, ui: &mut Ui) {
         ui.heading("ScreenScraper");
         let built_in = built_in_developer().is_some();
-        let developer_fields = !built_in || self.own_developer;
+        // Release builds carry Retroloom's developer ID; only builds without it ask.
+        let developer_fields = !built_in;
         ui.label(if built_in {
             "Sign in with your ScreenScraper account."
         } else {
@@ -686,10 +685,6 @@ impl Desktop {
                     ui.end_row();
                 }
             });
-        if built_in {
-            ui.checkbox(&mut self.own_developer, "Use my own developer ID")
-                .on_hover_text("Retroloom's developer ID is built in. Use your own only if ScreenScraper issued you one.");
-        }
         ui.add_enabled_ui(
             self.job.is_none()
                 && self.confirm.is_none()

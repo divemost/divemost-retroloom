@@ -28,6 +28,20 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · No developer fields in release builds
+
+Branch `feat/foundation`. The owner asked to drop **Use my own developer ID** ("at least not in the release").
+
+- Settings → Account shows developer fields only in builds without a built-in ID. The checkbox and `Desktop.own_developer` are gone. Saving in a release build still clears the developer fields.
+- `screenscraper::developer` now always uses the built-in pair when there is one, so a developer ID saved in the keyring by an older build can't override it silently. Builds without one still need both typed values.
+- Test renamed to `the_built_in_developer_id_always_wins_and_otherwise_both_values_are_needed`. README step 3 and `docs/security.md` updated.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass (81 tests). The developer tests also pass with fake `RETROLOOM_DEVID`/`RETROLOOM_DEVPASSWORD` values.
+
+---
+
 ## 2026-12-16 · Claude · Built-in ScreenScraper developer ID
 
 Branch `feat/foundation`. The owner said: "I have Retroloom developer credentials and ScreenScraper's permission to ship them. Build it in." That replaces the old rule in `docs/security.md` that each user brings their own developer values. They want a beta after this.

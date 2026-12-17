@@ -20,15 +20,18 @@ pub fn built_in_developer() -> Option<(String, String)> {
     Some((unmask(id)?, unmask(password)?))
 }
 
-/// A developer ID typed in Settings wins; otherwise the built-in one is used.
-/// Half a typed pair is an error rather than a silent fallback.
+/// A build with Retroloom's developer ID always uses it, so a developer ID left
+/// in the keyring by an older build can't override it. Builds without one need
+/// both typed values.
 fn developer(
     own_id: &str,
     own_password: &str,
     built_in: Option<(String, String)>,
 ) -> Result<(String, String), ApiError> {
+    if let Some(pair) = built_in {
+        return Ok(pair);
+    }
     match (own_id.trim(), own_password.trim()) {
-        ("", "") => built_in.ok_or(ApiError::MissingCredentials),
         (id, password) if !id.is_empty() && !password.is_empty() => {
             Ok((id.to_owned(), password.to_owned()))
         }
@@ -420,26 +423,17 @@ mod developer_tests {
         assert_eq!(built_in_developer(), expected);
     }
     #[test]
-    fn a_typed_developer_id_wins_and_the_built_in_one_fills_in() {
+    fn the_built_in_developer_id_always_wins_and_otherwise_both_values_are_needed() {
+        let app = Ok(("app".into(), "secret".into()));
+        assert_eq!(developer("", "", pair("app", "secret")), app);
+        assert_eq!(developer("own", "pw", pair("app", "secret")), app);
         assert_eq!(
-            developer("", "", pair("app", "secret")),
-            Ok(("app".into(), "secret".into()))
-        );
-        assert_eq!(
-            developer(" own ", "pw", pair("app", "secret")),
-            Ok(("own".into(), "pw".into()))
-        );
-        assert_eq!(
-            developer("own", "pw", None),
+            developer(" own ", "pw", None),
             Ok(("own".into(), "pw".into()))
         );
         assert_eq!(developer("", "", None), Err(ApiError::MissingCredentials));
         assert_eq!(
-            developer("own", "", pair("app", "secret")),
-            Err(ApiError::MissingCredentials)
-        );
-        assert_eq!(
-            developer("", "pw", pair("app", "secret")),
+            developer("own", "", None),
             Err(ApiError::MissingCredentials)
         );
     }
