@@ -28,6 +28,21 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · Retroloom artwork in the installer wizard
+
+Branch `feat/foundation`. The owner asked to "add the retroloom icon in the installer" and whether .exe or .msi is better.
+
+- `SetupIconFile=retroloom.ico` already gave Setup.exe its icon. The wizard pages still showed Inno Setup's stock images, so `packaging/retroloom.iss` now sets `WizardImageFile=wizard\large-*.png` (Welcome and Finish pages) and `WizardSmallImageFile=wizard\small-*.png` (top-right corner of the other pages).
+- `packaging/wizard_images.py` (standard library only) draws them from the geometry in `retroloom.svg`. The large image is the mint "R" on the icon's navy (#192D3E) at 55 % of the width, centred at 40 % of the height. The small image is the full rounded icon with transparent corners. Sizes follow Inno Setup 6.6's image areas: large 202×386 to 534×1022, small 58 to 159. The PNGs are 0.5–5 KB each and are committed.
+- PNG wizard images need a recent Inno Setup 6. The Windows CI run is the check: an older ISCC would fail to compile the script.
+- .exe vs .msi: the owner was advised to keep the per-user Inno Setup .exe. MSI mainly helps managed company deployment, and neither format avoids SmartScreen without code signing. No change made.
+
+### Verification
+
+Looked at the generated images. The first draft put the "R" too high because the script used the x offset for y; that's fixed. Nothing in the Rust code changed. The installer itself is checked by the next Windows CI run.
+
+---
+
 ## 2026-12-17 · Claude · No developer fields in release builds
 
 Branch `feat/foundation`. The owner asked to drop **Use my own developer ID** ("at least not in the release").

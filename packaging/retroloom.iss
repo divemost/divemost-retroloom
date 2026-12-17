@@ -15,6 +15,9 @@ OutputDir=..\target\installer
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; Drawn from the icon by wizard_images.py; Setup picks the size that fits the DPI.
+WizardImageFile=wizard\large-*.png
+WizardSmallImageFile=wizard\small-*.png
 
 [Files]
 Source: "..\target\release\retroloom.exe"; DestDir: "{app}"; Flags: ignoreversion
