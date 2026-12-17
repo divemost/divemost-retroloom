@@ -24,7 +24,31 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
+12. **README screenshots.** The README was rewritten without screenshots: this machine has no display or offscreen renderer to capture the app. Add `docs/screenshots/*.png` (library list, gallery, game details with video, Settings, scrape confirmation), either captured on Windows or rendered with egui_kittest (that would add a wgpu dev-dependency), and reference them in the README's intro. `docs/library.png` is outdated.
+13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · README rewrite, provider label, Settings closes on outside click, more languages
+
+Branch `feat/foundation`. The owner asked:
+- "make sure to write a good readme. with some screenshots";
+- the ScreenScraper item at the top "should not be a button, it should just show the provider used" (a provider drop-down later);
+- clicking outside Settings should close it;
+- more languages than English and Dutch.
+
+- **README** rewritten for users:
+  - **Structure:** a pitch, what it does, install, a quick start, the offline sample, using the library, a Settings table, how scraping decides, backups and logs, supported systems, troubleshooting and status. Technical details are in collapsible sections, followed by development.
+  - **Accuracy:** the facts were kept from the old README and checked against the code.
+  - **No screenshots yet:** see Open item 12.
+- **Provider label** (`src/shell.rs`): "ScreenScraper" is a plain label with the hover text "Metadata provider". It no longer opens Settings → Account. DESIGN.md records the future drop-down.
+- **Settings outside click** (`src/main.rs::preferences`): a primary press whose layer `outside()` calls outside the Settings window (Background, another Middle window, or no layer) closes it. Foreground drop-downs and tooltips don't. A press, not a click, is used, so the click that opens Settings can't close it again in the same frame.
+- **Languages:** Settings → Metadata has a ComboBox over `LANGUAGES` (18 two-letter codes) with a note that missing text falls back to English. `metadata.rs` already falls back to `en`. Open item 13 covers checking the codes.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 89 tests, including the new `tests::presses_on_panels_close_settings_but_drop_downs_do_not`. Not seen in the running app.
 
 ---
 

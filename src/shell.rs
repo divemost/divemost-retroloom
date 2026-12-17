@@ -270,18 +270,9 @@ impl Desktop {
                         {
                             self.settings = true
                         }
-                        if ui
-                            .add(
-                                Button::new("ScreenScraper")
-                                    .frame_when_inactive(false)
-                                    .min_size(vec2(0., 32.)),
-                            )
-                            .on_hover_text("Account settings")
-                            .clicked()
-                        {
-                            self.settings_tab = 0;
-                            self.settings = true
-                        }
+                        // The metadata provider in use. Only ScreenScraper for now; a
+                        // menu like the library one can offer others later.
+                        ui.label("ScreenScraper").on_hover_text("Metadata provider");
                         let (dot, resp) = ui.allocate_exact_size(vec2(10., 14.), Sense::hover());
                         let (color, tip) = match self.connected {
                             Some(true) => (success_color(ui.visuals()), "Connected to ScreenScraper"),

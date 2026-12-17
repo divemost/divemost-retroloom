@@ -63,6 +63,30 @@ struct Preferences {
 
 const RECENT_LIBRARIES: usize = 8;
 
+/// Languages offered for names, descriptions and genres, as ScreenScraper's
+/// two-letter `langue` codes. Text missing in the chosen language falls back
+/// to English.
+const LANGUAGES: [(&str, &str); 18] = [
+    ("en", "English"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("no", "Norwegian"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("hu", "Hungarian"),
+    ("tr", "Turkish"),
+    ("ru", "Russian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh", "Chinese"),
+];
+
 fn remember(recent: &mut Vec<PathBuf>, root: &Path) {
     recent.retain(|p| p != root);
     recent.insert(0, root.to_path_buf());
@@ -277,6 +301,12 @@ fn tick_box(ui: &Ui, rect: Rect, state: Option<bool>) {
 
 fn plural(n: usize) -> &'static str {
     if n == 1 { "game" } else { "games" }
+}
+
+/// Whether a press on `layer` lies outside the `window` layer: on the panels
+/// behind it or another window, but not on a drop-down list or tooltip.
+fn outside(layer: Option<LayerId>, window: LayerId) -> bool {
+    layer.is_none_or(|l| l != window && matches!(l.order, Order::Background | Order::Middle))
 }
 
 /// A folder setting: the folder in use, then **Change…**, **Open** and, once
@@ -888,9 +918,19 @@ impl Desktop {
         ui.heading("Language and region");
         ui.horizontal(|ui| {
             ui.label("Language");
-            ui.selectable_value(&mut o.language, "en".into(), "English");
-            ui.selectable_value(&mut o.language, "nl".into(), "Dutch (English fallback)");
+            let current = LANGUAGES
+                .iter()
+                .find(|(code, _)| *code == o.language)
+                .map_or(o.language.as_str(), |(_, name)| name);
+            ComboBox::from_id_salt("language")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (code, name) in LANGUAGES {
+                        ui.selectable_value(&mut o.language, code.to_string(), name);
+                    }
+                });
         });
+        ui.weak("Names, descriptions and genres use this language where ScreenScraper has it, and English otherwise.");
         ui.horizontal(|ui| {
             ui.label("Regions in order");
             ui.text_edit_singleline(&mut o.regions);
@@ -1021,7 +1061,7 @@ impl Desktop {
         if ctx.input(|i| i.key_pressed(Key::Escape)) && !ctx.egui_wants_keyboard_input() {
             open = false;
         }
-        Window::new("Settings")
+        let shown = Window::new("Settings")
             .title_bar(false)
             .fixed_size([556., 464.])
             .collapsible(false)
@@ -1057,6 +1097,19 @@ impl Desktop {
                         _ => self.library_settings(ui),
                     });
             });
+        // A press outside the window closes it. Drop-down lists and tooltips sit
+        // on higher layers, so choosing from them doesn't count as outside.
+        if let Some(window) = shown
+            && let Some(pos) = ctx.input(|i| {
+                i.pointer
+                    .primary_pressed()
+                    .then(|| i.pointer.interact_pos())
+                    .flatten()
+            })
+            && outside(ctx.layer_id_at(pos), window.response.layer_id)
+        {
+            open = false;
+        }
         if !open {
             self.account = Credentials::default()
         }
@@ -1295,6 +1348,26 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn presses_on_panels_close_settings_but_drop_downs_do_not() {
+        let window = LayerId::new(Order::Middle, Id::unique("Settings"));
+        assert!(outside(Some(LayerId::background()), window));
+        assert!(outside(
+            Some(LayerId::new(Order::Middle, Id::unique("Review"))),
+            window
+        ));
+        assert!(outside(None, window));
+        assert!(!outside(Some(window), window));
+        assert!(!outside(
+            Some(LayerId::new(Order::Foreground, Id::unique("popup"))),
+            window
+        ));
+        assert!(!outside(
+            Some(LayerId::new(Order::Tooltip, Id::unique("tip"))),
+            window
+        ));
+    }
+
     #[test]
     fn recent_libraries_put_the_latest_first_without_duplicates() {
         let mut recent = Vec::new();
