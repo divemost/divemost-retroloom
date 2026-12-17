@@ -24,9 +24,15 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
-12. **README screenshots.** The README was rewritten without screenshots: this machine has no display or offscreen renderer to capture the app. Add `docs/screenshots/*.png` (library list, gallery, game details with video, Settings, scrape confirmation), either captured on Windows or rendered with egui_kittest (that would add a wgpu dev-dependency), and reference them in the README's intro. `docs/library.png` is outdated.
+12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety. The old `docs/library.png` is outdated and unreferenced; it can be deleted.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · README screenshots
+
+Branch `feat/foundation`. The owner took two Windows screenshots of the gallery sample (fictional games, original art). They are saved as `docs/screenshots/video.png` (1916×1025, the main image under the intro) and `docs/screenshots/library.png` (1909×1026, under "Using the library"), with descriptive alt text. Open item 12 now lists optional extra shots.
 
 ---
 

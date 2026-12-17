@@ -6,6 +6,8 @@ Version 0.1.0-alpha.4 · Windows and Linux · [GPL-3.0-only](LICENSE)
 
 > **Alpha.** It works on real libraries, but test on a copy of your card first. Device compatibility and some ScreenScraper details are still being verified (see [Status](#status)).
 
+![Retroloom showing the game list, with Astral Drift's video playing in the game details panel](docs/screenshots/video.png)
+
 ## What it does
 
 - **Finds the right game.** It identifies cartridge games by their checksum, including inside ZIP, 7z and gzip files. Arcade sets are looked up by set name, and discs by their first data track. Filenames are only a fallback.
@@ -42,6 +44,8 @@ Retroloom reopens your last library at startup. The library button at the top li
 [Download the gallery sample](docs/Retroloom-Gallery.zip?raw=true), extract it and open **Handheld SD**. It has ten fictional games with original artwork. **Astral Drift → Video** plays a short clip with sound, and **Circuit Break** has a deliberately missing cover to try a repair on. A [smaller five-system sample](docs/Retroloom-Sample.zip?raw=true) is also available (open its `RetroLibrary` folder).
 
 ## Using the library
+
+![The game list with Starbound Vale selected and its cover in the game details panel](docs/screenshots/library.png)
 
 - **List or gallery:** switch with the buttons beside **Filter**. Search matches the filename, title, developer, publisher and genre.
 - **Sort and filter:** **Filter** sorts by any column and narrows the list to one genre, publisher, developer, year, rating or player count. Click a column header to sort, and click again to reverse.
