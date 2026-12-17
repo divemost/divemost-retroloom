@@ -26,7 +26,7 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
-15. **Code signing.** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen. The owner wants to look into SignPath Foundation (free for open source) before the public release.
+15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
 
 ---
@@ -44,7 +44,7 @@ Branch `feat/foundation`. The owner said the installer is "very slow to start", 
   - Off Windows, the line counts from `main`.
 - **Dependency:** `windows-sys` 0.61 (`Win32_Foundation`, `Win32_System_Threading`), already in the tree through winit. Cargo.lock gained one line. The Windows-only function couldn't be compiled in this crate here (`ring` needs MinGW), so it was checked with `cargo clippy --target x86_64-pc-windows-gnu -D warnings` in a scratch crate against windows-sys 0.61.2.
 - **README:** a slow-first-start note under Install and Troubleshooting.
-- **SignPath Foundation** (free OSS signing) is being looked into; see Open item 15.
+- **SignPath Foundation** (free OSS signing) was looked into and declined: the certificate would name SignPath Foundation as publisher. Builds stay unsigned for now; see Open item 15.
 - **Test:** `api_log::tests::startup_line_names_the_time_before_retroloom_ran`.
 - **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 93 passed.
 - **Committed locally:** not pushed.
