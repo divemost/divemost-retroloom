@@ -141,9 +141,11 @@ impl Desktop {
                 })
                 .response
                 .rect;
-            // The same panel icon as the library's, mirrored, over the header row.
+            // The library's panel icon, mirrored: at the panel's outer edge,
+            // 26 points in like the library's, where the rail's show button appears.
+            let margin = if w >= 1180. { 16. } else { 11. };
             let hide = Rect::from_center_size(
-                pos2(ui.max_rect().right() - 18., header.center().y),
+                pos2(ui.max_rect().right() + margin - 26., header.center().y),
                 vec2(36., 36.),
             );
             if panel_toggle_at(ui, hide, false, false, "Hide game details") {

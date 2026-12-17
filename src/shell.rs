@@ -559,15 +559,17 @@ impl Desktop {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    // The hide button sits at the panel's outer edge, where the
+                    // rail's show button appears, with the title after it.
                     let header = ui
                         .horizontal(|ui| {
-                            ui.add_space(10.);
+                            ui.add_space(47.);
                             ui.label(title("Library", 16.).weak());
                         })
                         .response
                         .rect;
                     let hide = Rect::from_center_size(
-                        pos2(ui.max_rect().right() - 18., header.center().y),
+                        pos2(ui.max_rect().left() + 18., header.center().y),
                         vec2(36., 36.),
                     );
                     if panel_toggle_at(ui, hide, true, false, "Hide library") {

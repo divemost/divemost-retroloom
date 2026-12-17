@@ -1063,9 +1063,11 @@ impl Desktop {
         if ctx.input(|i| i.key_pressed(Key::Escape)) && !ctx.egui_wants_keyboard_input() {
             open = false;
         }
+        // Room for the Metadata tab without scrolling, smaller when the app window is.
+        let size = vec2(640., 600.).min(ctx.content_rect().size() - vec2(96., 96.));
         let shown = Window::new("Settings")
             .title_bar(false)
-            .fixed_size([556., 464.])
+            .fixed_size(size)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)

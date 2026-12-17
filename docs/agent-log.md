@@ -30,6 +30,25 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · Bigger Settings window, hide icons at the outer edges
+
+Branch `feat/foundation`. The owner asked:
+- to make Settings "a little bit bigger": it could "just barely not fully" show the Metadata tab;
+- for symmetric hide icons, "either both on the inside of the panel or both on the outside". Both were on the right of their titles.
+
+- **Settings** (`src/main.rs::preferences`):
+  - The size went from 556 × 464 to 640 × 600, capped at the app window minus 96 points each way; the app's minimum window is 900 × 550.
+  - A temporary measurement showed the Metadata tab needs about 365 points of scroll area, against about 380 available before. It now fits with room to spare. Library & theme (about 785 points) still scrolls.
+- **Hide icons:** both are at the outer edges, which keeps the toggle in the same spot as the rail's show button.
+  - **Library** (`src/shell.rs`): the icon is at the left, 18 points into the content, followed by the "Library" title at 47 points, aligned with the entry names. The "Systems" heading stays at 10.
+  - **Game details** (`src/inspector.rs`): the icon is 26 points in from the panel's outer edge, matching the library's 8-point margin plus 18.
+- **Verification:** a temporary offscreen render of both headers and of Settings on the Metadata tab, not committed.
+- **Docs:** DESIGN.md updated.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 92 passed.
+- **Committed locally:** not pushed.
+
+---
+
 ## 2026-12-17 · Claude · Panel icon replaces the details Hide button
 
 Branch `feat/foundation`. The owner asked for the same icon on the right as on the left; the "Hide >" text button in the Game details header looked out of place.
