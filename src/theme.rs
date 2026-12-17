@@ -70,34 +70,7 @@ pub fn glyph(ui: &Ui, r: Rect, code: &str, size: f32, color: Color32) {
         .text(r.center(), Align2::CENTER_CENTER, code, symbol(size), color);
 }
 pub fn install(ctx: &Context) {
-    let mut fonts = FontDefinitions::default();
-    for (name, data) in [
-        (
-            "Regular",
-            include_bytes!("../packaging/fonts/OpenSans-Regular.ttf").as_slice(),
-        ),
-        (
-            "Bold",
-            include_bytes!("../packaging/fonts/OpenSans-Bold.ttf").as_slice(),
-        ),
-        (
-            "Lucide",
-            include_bytes!("../packaging/fonts/Lucide.ttf").as_slice(),
-        ),
-    ] {
-        fonts
-            .font_data
-            .insert(name.into(), FontData::from_static(data).into());
-        let mut fallback = fonts.families[&FontFamily::Proportional].clone();
-        fallback.insert(0, name.into());
-        let family = if name == "Regular" {
-            FontFamily::Proportional
-        } else {
-            FontFamily::Name(name.into())
-        };
-        fonts.families.insert(family, fallback);
-    }
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(fonts(system_fonts()));
     ctx.all_styles_mut(|style| {
         let v = &mut style.visuals;
         let dark = v.dark_mode;
@@ -141,6 +114,68 @@ pub fn install(ctx: &Context) {
     });
 }
 
+/// Open Sans and the Lucide icons, with Windows' own UI font in front when it's
+/// available. `system` is Segoe UI's regular and bold faces. Glyphs Segoe UI
+/// lacks fall back to Open Sans, and so does every other system.
+fn fonts(system: [Option<Vec<u8>>; 2]) -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    for (name, data) in [
+        (
+            "Regular",
+            include_bytes!("../packaging/fonts/OpenSans-Regular.ttf").as_slice(),
+        ),
+        (
+            "Bold",
+            include_bytes!("../packaging/fonts/OpenSans-Bold.ttf").as_slice(),
+        ),
+        (
+            "Lucide",
+            include_bytes!("../packaging/fonts/Lucide.ttf").as_slice(),
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), FontData::from_static(data).into());
+        let mut fallback = fonts.families[&FontFamily::Proportional].clone();
+        fallback.insert(0, name.into());
+        let family = if name == "Regular" {
+            FontFamily::Proportional
+        } else {
+            FontFamily::Name(name.into())
+        };
+        fonts.families.insert(family, fallback);
+    }
+    let families = [
+        ("Segoe UI", FontFamily::Proportional),
+        ("Segoe UI Bold", FontFamily::Name("Bold".into())),
+    ];
+    for ((name, family), data) in families.into_iter().zip(system) {
+        let Some(data) = data else { continue };
+        fonts
+            .font_data
+            .insert(name.into(), FontData::from_owned(data).into());
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.insert(0, name.into());
+        }
+    }
+    fonts
+}
+
+/// Segoe UI is hinted by hand for small sizes, so it stays crisper than Open
+/// Sans under egui's grayscale anti-aliasing. It ships with Windows and is read
+/// from the system's font folder; Retroloom doesn't redistribute it.
+#[cfg(windows)]
+fn system_fonts() -> [Option<Vec<u8>>; 2] {
+    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let dir = std::path::Path::new(&windows).join("Fonts");
+    ["segoeui.ttf", "segoeuib.ttf"].map(|file| std::fs::read(dir.join(file)).ok())
+}
+
+#[cfg(not(windows))]
+fn system_fonts() -> [Option<Vec<u8>>; 2] {
+    [None, None]
+}
+
 pub fn rotated(ui: &Ui, center: Pos2, label: &str, font: FontId, color: Color32, angle: f32) {
     let galley = ui.painter().layout_no_wrap(label.into(), font, color);
     let pivot = ink_center(&galley);
@@ -169,6 +204,30 @@ fn ink_center(galley: &Galley) -> Pos2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Segoe UI, when Windows has it, comes first in the text families with
+    /// Open Sans right behind it; without it the families are unchanged.
+    #[test]
+    fn system_font_leads_with_open_sans_behind() {
+        let names =
+            |defs: &FontDefinitions, family: FontFamily| defs.families[&family][..2].to_vec();
+        let bold = || FontFamily::Name("Bold".into());
+        let stand_in = include_bytes!("../packaging/fonts/OpenSans-Regular.ttf").to_vec();
+        let with = fonts([Some(stand_in.clone()), Some(stand_in)]);
+        assert_eq!(
+            names(&with, FontFamily::Proportional),
+            ["Segoe UI", "Regular"]
+        );
+        assert_eq!(names(&with, bold()), ["Segoe UI Bold", "Bold"]);
+        assert_eq!(
+            with.families[&FontFamily::Name("Lucide".into())][0],
+            "Lucide"
+        );
+        let without = fonts([None, None]);
+        assert_eq!(without.families[&FontFamily::Proportional][0], "Regular");
+        assert_eq!(without.families[&bold()][0], "Bold");
+        assert!(!without.font_data.contains_key("Segoe UI"));
+    }
 
     /// The refresh icon spins in place: its ink centre is the pivot, and it
     /// isn't the text box's centre (which is what made it wobble).

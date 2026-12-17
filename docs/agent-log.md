@@ -21,12 +21,34 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Hashing now overlaps lookups and archives are read once (see "Optimisation pass"); nobody has timed it on a real SMB share yet. Media downloads still wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
+8. **Desktop verification.** Check the Windows title bar, high DPI (including Segoe UI text from "Segoe UI on Windows" on 1080p and 1440p), keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · Segoe UI on Windows for sharper text
+
+Branch `feat/foundation`. The owner said text "doesnt look sharp" on a 1080p screen and worse on 1440p, showing the "Retroloom" title and the "Scrape 10 games" button.
+
+- **Cause.** The owner's crops are pixel-aligned: no Windows DPI stretching, and egui already snaps text to whole pixels. The softness is egui's grayscale anti-aliasing (no ClearType) on Open Sans, which is heaviest on Bold at 15 points.
+- **First attempt, reverted** (`0c86753`, reverted in `1a5afa2`):
+  - **What it did:** horizontal stem fitting (`SmoothHinting { symmetric_rendering: false, preserve_linear_metrics: false }`) and `Gamma(0.75)` instead of the dark-mode `2c - c²` coverage boost.
+  - **Result:** offscreen before/after renders differed only slightly, and the owner saw no improvement.
+  - **Other options tried:** no boost at all made regular and grey text too thin; turning off sub-pixel binning spaced letters unevenly.
+- **Fix** (`src/theme.rs`):
+  - `system_fonts()` reads `%WINDIR%\Fonts\segoeui.ttf` and `segoeuib.ttf` on Windows; elsewhere it returns nothing.
+  - `fonts(system)` puts them first in the Proportional and Bold families, ahead of Open Sans. Open Sans covers missing glyphs and every other system. Lucide stays first for icons.
+  - Segoe UI isn't redistributed, so the licenses are unchanged.
+- **Test:** `theme::tests::system_font_leads_with_open_sans_behind` uses Open Sans as a stand-in for Segoe UI.
+- **Not yet compiled for Windows:** the Windows-only function couldn't be built here (`ring` needs a MinGW C compiler); the Windows CI build compiles it.
+- **Not yet checked on the owner's screens:** spacing should hold, since Segoe UI is a little narrower than Open Sans with a similar line height.
+- **Docs:** DESIGN.md records the font rule.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 90 passed.
+- **Committed locally:** not pushed.
 
 ---
 
