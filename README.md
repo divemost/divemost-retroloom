@@ -4,7 +4,7 @@
 
 Version 0.1.0-alpha.4 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
 
-> **Alpha.** It works on real libraries, but test on a copy of your card first. Device compatibility and some ScreenScraper details are still being verified (see [Status](#status)).
+> **Early version.** It works on real libraries, but try it on a copy of your card first. Device compatibility and some ScreenScraper details are still being verified (see [Status](#status)).
 
 ![Retroloom showing the game list, with Astral Drift's video playing in the game details panel](docs/screenshots/video.png)
 
@@ -17,24 +17,60 @@ Version 0.1.0-alpha.4 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
 - **Fixes problems.** It finds games with missing or broken covers, restores deleted media, and imports a cover from a local image.
 - **Keeps your data safe.** It backs up every gamelist before changing it, keeps play counts and favourites, and only writes after you confirm.
 
-## Install
+## What you need
 
-**Windows:** download the latest Windows build from the [Windows alpha artifacts](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml?query=branch%3Afeat%2Ffoundation) page (sign in to GitHub, open the newest successful run, download **Retroloom-Windows-x64-alpha**). Extract it and run `target/installer/Retroloom-…-Setup.exe`, or start `target/release/retroloom.exe` without installing.
+- **A KNULLI library:** the handheld's SD card in a card reader, a network share of it, or a copy on your computer. Each system has its own folder (`gba`, `snes`, `psx`…).
+- **A free [ScreenScraper](https://www.screenscraper.fr) account** for scraping. You can look around the [sample library](#try-it-without-an-account) without one.
+- **A computer** running Windows 10 or 11 (64-bit), macOS 11 or later (Apple Silicon or Intel), or 64-bit Linux (Ubuntu 22.04, Debian 12 or newer).
 
-- The installer is per user: no administrator rights, installed under your user's Programs folder with a Start menu entry.
-- Builds aren't code-signed yet, so Windows SmartScreen may warn the first time. Choose **More info → Run anyway**. Windows also checks an unsigned program it hasn't seen before, so the installer and the first start of each new version can take several seconds to appear.
-- Only one Retroloom window runs at a time; open other libraries from it.
-- To uninstall, use **Settings → Apps → Installed apps**. Your library, backups and logs stay where they are.
+## Download and install
 
-**macOS** (Apple Silicon and Intel, macOS 11 or later): download **Retroloom-macOS-universal-alpha** from the newest successful run on the [Linux and macOS alpha artifacts](https://github.com/divemost/divemost-retroloom/actions/workflows/unix.yml?query=branch%3Afeat%2Ffoundation) page. Open the disk image and drag Retroloom to Applications.
+Get the newest version from the [**Releases**](https://github.com/divemost/divemost-retroloom/releases) page. Under **Assets**, pick the file for your computer:
 
-- The app isn't notarized by Apple, so macOS blocks the first start. Open it once, then go to **System Settings → Privacy & Security**, choose **Open Anyway** for Retroloom and confirm.
-- macOS may ask to let Retroloom use your Documents folder; that's where its backups and logs go by default.
+| Your computer | File to download |
+| --- | --- |
+| Windows | `Retroloom-<version>-Setup.exe` |
+| macOS | `Retroloom-<version>-macOS-universal.dmg` |
+| Linux | `Retroloom-<version>-Linux-x86_64.tar.gz` |
 
-**Linux** (x86_64; Ubuntu 22.04, Debian 12 or newer): download **Retroloom-Linux-x86_64-alpha** from the same page and extract the `.tar.gz`. Run `./install.sh` to add Retroloom to your applications menu for your user only, or start `./retroloom` directly. `./install.sh --uninstall` removes it again.
+Retroloom isn't code-signed yet, so each system warns you the first time. The steps below show how to get past that.
 
-- Folder pickers use your desktop's file chooser portal (`xdg-desktop-portal`), and saved accounts use the system keyring (Secret Service, as in GNOME Keyring or KWallet). Most desktops include both.
-- Building from source works too; see [Development](#development).
+### Windows
+
+1. Run `Retroloom-<version>-Setup.exe`.
+2. If **Windows protected your PC** appears, choose **More info → Run anyway**. Windows checks a program it hasn't seen before, so the installer can take several seconds to appear.
+3. Click through the installer. It installs for your user only (no administrator rights needed) and adds a Start menu entry.
+4. Leave **Launch Retroloom** ticked on the last page and click **Finish**. The first start can also take a few seconds.
+
+To uninstall, use **Settings → Apps → Installed apps → Retroloom**.
+
+### macOS
+
+1. Open `Retroloom-<version>-macOS-universal.dmg` and drag **Retroloom** into **Applications**.
+2. Open Retroloom from Applications. macOS says it can't check the app for malware, because it isn't notarized by Apple. Click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down to the message about Retroloom, click **Open Anyway** and confirm with your password or Touch ID.
+4. If macOS asks whether Retroloom may use your Documents folder, allow it. That's where backups and logs go.
+
+You only need to do this once per version. To uninstall, drag Retroloom from Applications to the Bin.
+
+### Linux
+
+1. Extract the archive: `tar -xzf Retroloom-<version>-Linux-x86_64.tar.gz`
+2. Install it for your user: `cd Retroloom-<version>-Linux-x86_64 && ./install.sh`. This adds Retroloom to your applications menu; no root needed.
+3. Start **Retroloom** from the menu, or run `~/.local/bin/retroloom`.
+
+You can also run `./retroloom` from the extracted folder without installing. Folder pickers use your desktop's file chooser portal (`xdg-desktop-portal`), and saved accounts use the system keyring (Secret Service, as in GNOME Keyring or KWallet); most desktops include both. To uninstall, run `./install.sh --uninstall`.
+
+### Updating
+
+Install the new version the same way; your settings, accounts, recent libraries, backups and logs stay. Only one Retroloom window runs at a time, so close it before updating.
+
+<details>
+<summary>Development builds</summary>
+
+Every push to the development branch builds all three systems. Sign in to GitHub, open the newest successful run of [Windows alpha artifacts](https://github.com/divemost/divemost-retroloom/actions/workflows/windows.yml) or [Linux and macOS alpha artifacts](https://github.com/divemost/divemost-retroloom/actions/workflows/unix.yml), and download its artifact. The Windows zip holds the installer under `target/installer/` and the bare program under `target/release/`.
+
+</details>
 
 ## Quick start
 
@@ -89,8 +125,8 @@ If a game matches more than one result, or an archive holds several ROMs, the ga
 
 ## Backups and logs
 
-- **Gamelist backups.** Before a `gamelist.xml` is changed, the old one is copied to `Documents\Retroloom\Backup`. Each library folder gets its own subfolder, named after its whole path (for example `E_roms_gba`). The copy is saved first; if that fails, the gamelist isn't touched. To restore one, copy it back as `gamelist.xml`. A gamelist holds more than scraped data, such as play counts, favourites and your own edits, which is why the backups are worth keeping.
-- **Logs.** Each session's API log is saved to `Documents\Retroloom\Logs`. The log never contains passwords, URLs, file names or checksums.
+- **Gamelist backups.** Before a `gamelist.xml` is changed, the old one is copied to `Documents/Retroloom/Backup`. Each library folder gets its own subfolder, named after its whole path (for example `E_roms_gba`). The copy is saved first; if that fails, the gamelist isn't touched. To restore one, copy it back as `gamelist.xml`. A gamelist holds more than scraped data, such as play counts, favourites and your own edits, which is why the backups are worth keeping.
+- **Logs.** Each session's API log is saved to `Documents/Retroloom/Logs`. The log never contains passwords, URLs, file names or checksums.
 - **Settings → Library & theme → Backups and logs** changes either folder, opens it, and sets how many to keep (the last 3 by default).
 
 ## Supported systems
@@ -110,7 +146,7 @@ If your folders have other names, add aliases under **Settings → Library & the
 - **The dot at the top is red.** A saved account couldn't connect. Check your internet connection, then **Settings → Account → Test saved account**. A gray dot means no account is saved yet.
 - **A game isn't found.** Rename it closer to its real title and turn on **Settings → Metadata → Try filename if hashes miss**. Then use **Review game → Preview changes** to check the match before saving. [This test library](docs/Retroloom-Filename-Test.zip?raw=true) shows how filename lookups behave.
 - **Something went wrong during a scrape.** Open **API log** at the bottom right. It shows every request, the response, timings, your remaining quota and errors. **Warnings & errors** filters it. The copy icon copies the log for a bug report; read it before sharing.
-- **The first start is slow.** Builds aren't code-signed yet, so Windows checks each new version before running it. Later starts are quick. The **Startup** line near the top of the API log shows how long Retroloom itself took to open its window.
+- **The first start is slow.** Builds aren't code-signed yet, so Windows and macOS check each new version before running it. Later starts are quick. The **Startup** line near the top of the API log shows how long Retroloom itself took to open its window.
 - **"Quota or request limit reached".** ScreenScraper limits requests per day. Wait until the next day, or check your limits on screenscraper.fr.
 
 ## Status
@@ -186,6 +222,7 @@ cargo build --release --locked
 
 - **Tests** use synthetic ROMs, a loopback HTTP server and mocked responses. They need no account.
 - **Installer:** run Inno Setup 6 on `packaging/retroloom.iss` after the release build. Its wizard images come from `packaging/wizard_images.py`.
+- **macOS and Linux packages:** [`.github/workflows/unix.yml`](.github/workflows/unix.yml) builds the universal app and disk image, and the Linux tarball with `packaging/linux/install.sh`.
 - **Developer ID:** to build one in, set `RETROLOOM_DEVID` and `RETROLOOM_DEVPASSWORD` while compiling. Never commit them.
 - **Licences:** the playback libraries' licences are in [packaging/PLAYBACK-LICENSES.txt](packaging/PLAYBACK-LICENSES.txt).
 - **Further reading:** the [development checklist](docs/checklist.md) and [architecture notes](docs/architecture.md).

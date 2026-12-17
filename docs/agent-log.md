@@ -32,6 +32,27 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · README for the front page
+
+Branch `feat/foundation`. The owner asked for "a good readme on the main page too. with instructions etc.". `origin/main` has only the initial commit, with no README and no code, and `feat/foundation` is 94 commits ahead of it.
+
+- **README:**
+  - New sections:
+    - **What you need**: library, account, supported systems.
+    - **Download and install**: a per-system file table pointing at the Releases page, with numbered steps for Windows (SmartScreen, the launch tick box), macOS (Gatekeeper's **Open Anyway**, the Documents prompt) and Linux (`install.sh`).
+    - **Updating** and uninstall notes.
+    - Development builds folded into a `<details>` block.
+  - The banner now says "Early version" instead of "Alpha".
+  - Backup and log paths are written with `/`, not Windows separators.
+  - The troubleshooting note on slow first starts covers macOS too.
+  - Development links `unix.yml`.
+- **The Releases link** shows an empty page until the first release is published.
+- **Getting it onto `main`** needs the owner's approval: a fast-forward of `main` to `feat/foundation`, ideally once the first `unix.yml` run is green. The artifact workflows only trigger on `feat/foundation` today.
+- **Checks:** docs only; no code changed since the last entry (fmt, clippy and 93 tests passed there).
+- **Committed locally:** not pushed.
+
+---
+
 ## 2026-12-17 · Claude · Linux and macOS builds
 
 Branch `feat/foundation`. The owner asked for "a mac and linux version". Rust CI already passed on ubuntu-latest and macos-15-intel. The code already branches on the platform: Windows-only custom title bar, `open`/`xdg-open`, the rfd file chooser through the xdg portal (zbus, no GTK), apple-native keyring and Secret Service.
