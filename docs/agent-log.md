@@ -32,6 +32,21 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · main fast-forwarded to feat/foundation
+
+The owner approved: "Once the CI runs are green, fast-forward main to feat/foundation and push it".
+
+- **First runs of `b49ff6b`, all green:**
+  - Windows alpha artifacts `50075368932`, Linux and macOS alpha artifacts `50075368772` and Rust CI `50075368660`.
+  - **Linux:** the smoke test logged "Startup · Window ready 85 ms" under Xvfb.
+  - **macOS:** the universal app (`lipo`: x86_64 arm64) logged "Window ready 446 ms".
+  - Every platform's build log shows the developer ID built in.
+- **Push:** `feat/foundation` was pushed (`be46746`, the README, docs only), then `origin/main` was fast-forwarded from `52be546` to `be46746`. The repo's front page now shows the README.
+- **Not done yet:** the artifact workflows still only trigger on `feat/foundation` and don't publish GitHub Releases. The README's Releases link stays empty until the first release.
+- **Committed locally:** this entry only; not pushed.
+
+---
+
 ## 2026-12-17 · Claude · README for the front page
 
 Branch `feat/foundation`. The owner asked for "a good readme on the main page too. with instructions etc.". `origin/main` has only the initial commit, with no README and no code, and `feat/foundation` is 94 commits ahead of it.
