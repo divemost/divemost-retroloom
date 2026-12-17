@@ -22,6 +22,22 @@ pub fn system_name(id: &str) -> String {
         "lynx" => "Atari Lynx",
         "wswan" => "WonderSwan",
         "wswanc" => "WonderSwan Color",
+        "fds" => "Famicom Disk System",
+        "pokemini" => "Pokémon Mini",
+        "sg1000" => "SG-1000",
+        "sega32x" => "Sega 32X",
+        "megacd" => "Mega CD",
+        "supergrafx" => "SuperGrafx",
+        "pcenginecd" => "PC Engine CD",
+        "ngp" => "Neo Geo Pocket",
+        "ngpc" => "Neo Geo Pocket Color",
+        "atari2600" => "Atari 2600",
+        "atari5200" => "Atari 5200",
+        "atari7800" => "Atari 7800",
+        "colecovision" => "ColecoVision",
+        "msx1" => "MSX",
+        "msx2" => "MSX2",
+        "mame" => "MAME",
         _ => return id.to_uppercase(),
     }
     .to_owned()
@@ -60,17 +76,90 @@ fn window_edges(ctx: &Context) {
     }
 }
 
-/// The icon for a system: a handheld for portable systems, a gamepad otherwise.
-fn system_icon(id: &str) -> &'static str {
-    if matches!(id, "gb" | "gbc" | "gba" | "nds" | "gamegear" | "lynx") {
-        ic::TABLET
-    } else {
-        ic::GAMEPAD_2
+/// What a navigation entry shows on its left: a Lucide glyph for the library
+/// scopes, a short-name badge for systems.
+enum Mark {
+    Glyph(&'static str),
+    Badge(String),
+}
+
+impl Mark {
+    fn paint(&self, ui: &Ui, center: Pos2, color: Color32) {
+        match self {
+            Mark::Glyph(code) => glyph(
+                ui,
+                Rect::from_center_size(center, vec2(24., 24.)),
+                code,
+                19.,
+                color,
+            ),
+            Mark::Badge(text) => badge(ui, center, text, color),
+        }
     }
 }
 
+/// A system's badge text: the short name players know it by.
+fn system_badge(id: &str) -> String {
+    match id {
+        "nes" => "NES",
+        "fds" => "FDS",
+        "snes" => "SNES",
+        "n64" => "N64",
+        "gb" => "GB",
+        "gbc" => "GBC",
+        "gba" => "GBA",
+        "nds" => "NDS",
+        "virtualboy" => "VB",
+        "pokemini" => "PM",
+        "sg1000" => "SG1K",
+        "mastersystem" => "SMS",
+        "megadrive" => "MD",
+        "sega32x" => "32X",
+        "gamegear" => "GG",
+        "segacd" => "SCD",
+        "megacd" => "MCD",
+        "pcengine" => "PCE",
+        "supergrafx" => "SGX",
+        "pcenginecd" => "PCECD",
+        "ngp" => "NGP",
+        "ngpc" => "NGPC",
+        "wswan" => "WS",
+        "wswanc" => "WSC",
+        "atari2600" => "2600",
+        "atari5200" => "5200",
+        "atari7800" => "7800",
+        "lynx" => "LYNX",
+        "colecovision" => "CV",
+        "msx1" => "MSX",
+        "msx2" => "MSX2",
+        "mame" => "MAME",
+        "fbneo" => "FBN",
+        "arcade" => "ARC",
+        "neogeo" => "NEO",
+        "psx" => "PS1",
+        _ => return id.chars().take(4).collect::<String>().to_uppercase(),
+    }
+    .into()
+}
+
+/// An outlined tag with short text, at most 30 points wide: longer text is set smaller.
+fn badge(ui: &Ui, center: Pos2, text: &str, color: Color32) {
+    let layout = |size: f32| ui.painter().layout_no_wrap(text.into(), bold(size), color);
+    let mut galley = layout(9.);
+    if galley.size().x > 24. {
+        galley = layout(9. * 24. / galley.size().x);
+    }
+    let size = vec2((galley.size().x + 7.).max(20.).round(), 16.);
+    let r = Rect::from_center_size(center, size);
+    let r = Rect::from_min_size(r.min.round(), size);
+    ui.painter()
+        .rect_stroke(r, 3.5, Stroke::new(1.5, color), StrokeKind::Inside);
+    ui.painter()
+        .galley(r.center() - galley.size() / 2., galley, color);
+}
+
 /// A navigation entry folded to its icon, named in the tooltip.
-fn rail_item(ui: &mut Ui, code: &str, tip: &str, selected: bool) -> bool {
+fn rail_item(ui: &mut Ui, mark: &Mark, tip: &str, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(36., 36.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, tip));
     let p = ui.painter();
@@ -80,14 +169,14 @@ fn rail_item(ui: &mut Ui, code: &str, tip: &str, selected: bool) -> bool {
     } else if response.hovered() || response.has_focus() {
         p.rect_filled(r, 5., ui.visuals().widgets.hovered.weak_bg_fill);
     }
-    glyph(ui, r, code, 19., ui.visuals().text_color());
+    mark.paint(ui, r.center(), ui.visuals().text_color());
     response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(tip)
         .clicked()
 }
 
-fn nav(ui: &mut Ui, code: &str, name: &str, count: usize, selected: bool) -> bool {
+fn nav(ui: &mut Ui, mark: &Mark, name: &str, count: usize, selected: bool) -> bool {
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
     let p = ui.painter();
@@ -100,14 +189,10 @@ fn nav(ui: &mut Ui, code: &str, name: &str, count: usize, selected: bool) -> boo
     let fg = ui.visuals().text_color();
     let small = r.width() < 217.;
     let right = (count.to_string().len() as f32 * 9. + 4.).max(15.);
-    glyph(
-        ui,
-        area(r, if small { 5. } else { 10. }, 24.),
-        code,
-        19.,
-        fg,
-    );
-    let offset = if small { 32. } else { 42. };
+    // Marks sit in a 30-point slot, the widest badge, with the name after a gap.
+    let slot = if small { 5. } else { 10. };
+    mark.paint(ui, area(r, slot, 30.).center(), fg);
+    let offset = slot + 37.;
     text(
         ui,
         area(r, offset, r.width() - offset - right - 8.),
@@ -392,7 +477,8 @@ impl Desktop {
     /// The library navigation. Hiding it slides it into a rail that keeps the
     /// scope and system icons, each named in its tooltip.
     pub fn sidebar(&mut self, ui: &mut Ui, w: f32) {
-        let width = (w * 0.168).clamp(174., 282.);
+        // Whole points, so the panel edge stays on the pixel grid.
+        let width = (w * 0.168).clamp(174., 282.).round();
         let fill = ui.visuals().panel_fill;
         let rail = Panel::left("library_rail")
             .exact_size(46.)
@@ -424,7 +510,14 @@ impl Desktop {
         let systems: Vec<_> = self
             .systems
             .iter()
-            .map(|(id, n)| (id.clone(), system_icon(id), system_name(id), *n))
+            .map(|(id, n)| {
+                (
+                    id.clone(),
+                    Mark::Badge(system_badge(id)),
+                    system_name(id),
+                    *n,
+                )
+            })
             .collect();
         let current = |scope: Scope| self.system.is_empty() && self.scope == scope;
         let mut next = None;
@@ -442,7 +535,12 @@ impl Desktop {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for (scope, symbol, name, n) in scopes {
-                            if rail_item(ui, symbol, &format!("{name} · {n}"), current(scope)) {
+                            if rail_item(
+                                ui,
+                                &Mark::Glyph(symbol),
+                                &format!("{name} · {n}"),
+                                current(scope),
+                            ) {
                                 next = Some((scope, String::new()));
                             }
                         }
@@ -477,7 +575,7 @@ impl Desktop {
                     }
                     ui.add_space(5.);
                     for (scope, symbol, name, n) in scopes {
-                        if nav(ui, symbol, name, n, current(scope)) {
+                        if nav(ui, &Mark::Glyph(symbol), name, n, current(scope)) {
                             next = Some((scope, String::new()));
                         }
                     }
@@ -501,6 +599,27 @@ impl Desktop {
             self.scope = scope;
             self.system = system;
             self.reveal = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every system in the KNULLI profile has its own badge and a readable
+    /// name, so the collapsed rail and its tooltips tell them apart.
+    #[test]
+    fn every_system_has_its_own_badge_and_name() {
+        let mut badges = std::collections::HashSet::new();
+        for system in retroloom::systems::KNULLI {
+            let id = system.folder;
+            assert!(badges.insert(system_badge(id)), "{id} shares its badge");
+            assert!(
+                // MAME and MSX2 are spelt like their folders.
+                system_name(id) != id.to_uppercase() || matches!(id, "mame" | "msx2"),
+                "{id} has no name"
+            );
         }
     }
 }

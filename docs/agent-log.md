@@ -26,8 +26,27 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
-14. **System icons.** The owner wants an icon for every system so the collapsed left rail is clear. `shell::system_icon` only distinguishes handhelds (tablet) from the rest (gamepad). The Lucide subset has no console glyphs, so the icons would be drawn in code or added as images; the style is waiting on the owner.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · System badges
+
+Branch `feat/foundation`. The owner wanted an icon for every system so the collapsed left rail is clear. They were shown two mockups, rendered with resvg in a scratch project outside the repo: device shapes and short-name badges. They chose badges.
+
+- **Badges** (`src/shell.rs`):
+  - `system_badge` gives every KNULLI system a short name: NES, FDS, SNES, N64, GB, GBC, GBA, NDS, VB, PM, SG1K, SMS, MD, 32X, GG, SCD, MCD, PCE, SGX, PCECD, NGP, NGPC, WS, WSC, 2600, 5200, 7800, LYNX, CV, MSX, MSX2, MAME, FBN, ARC, NEO, PS1. Unknown ids use their first four letters.
+  - `badge` draws a 16-point outlined tag (1.5-point stroke, whole-point position) with bold 9-point text, shrinking the text to keep the tag at most 30 points wide.
+  - `Mark` (glyph or badge) is what `nav` and `rail_item` draw. Scopes keep their Lucide glyphs.
+  - Marks in the expanded list sit in a 30-point slot with the name 37 points after it, so the names moved 5 points right.
+  - The handheld/gamepad split and its two icon constants are gone.
+- **Names:** `system_name` now covers all KNULLI systems (Famicom Disk System, Pokémon Mini, SG-1000, Sega 32X, Mega CD, SuperGrafx, PC Engine CD, Neo Geo Pocket (Color), Atari 2600/5200/7800, ColecoVision, MSX, MSX2, MAME), so tooltips and headings no longer show uppercased folder names.
+- **Sidebar width** is rounded to whole points. egui's debug overlay flagged the fractional panel edge as unaligned, which also softened the edge line.
+- **Verification:**
+  - test `shell::tests::every_system_has_its_own_badge_and_name`;
+  - a temporary offscreen render of the expanded list and the rail, checked by eye and not committed.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 92 passed.
+- **Committed locally:** not pushed.
 
 ---
 
