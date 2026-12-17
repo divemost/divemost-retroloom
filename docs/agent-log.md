@@ -21,12 +21,31 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 5. **Other firmware.** The owner wants support for KNULLI alternatives later. Add a profile table next to `KNULLI` in `src/systems.rs` (folder names, extensions, IDs), plus a setting to pick the profile. Keep scanning and scraping free of firmware conditionals.
 6. **Speed.** Hashing now overlaps lookups and archives are read once (see "Optimisation pass"); nobody has timed it on a real SMB share yet. Media downloads still wait 1 s each because they share the API request pacing. If ScreenScraper doesn't count media toward the rate limit, pacing only `jeuInfos` would roughly halve the time per game. Needs evidence or a decision before changing.
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
-8. **Desktop verification.** Check the Windows title bar, high DPI, keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
+8. **Desktop verification.** Check the Windows title bar, high DPI (including the sharper text from "Sharper text" on 1080p and 1440p), keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
 10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · Sharper text
+
+Branch `feat/foundation`. The owner said text "doesnt look sharp" on a 1080p screen and worse on 1440p, showing the "Retroloom" title and the "Scrape 10 games" button.
+
+- **Cause.** The owner's crops are pixel-aligned (no Windows DPI stretching; egui already snaps text to whole pixels). The softness comes from egui's text rendering:
+  - egui's default hinting fits outlines only vertically (`SmoothHinting { symmetric_rendering: true, preserve_linear_metrics: true }`), so vertical stems straddle two pixels;
+  - dark mode's coverage boost (`2c - c²`) thickens strokes, which smears bold text and closes the counters of the dark labels on mint buttons.
+- **Fix** (`src/theme.rs`):
+  - `crisp()` returns a `FontTweak` with both flags false, so stems fit to whole pixels;
+  - `install` applies it through the new `fonts(tweak)` helper (the font loading moved out of `install`);
+  - dark mode sets `text_options.color_transfer_function = Gamma(0.75)`, a milder boost that keeps body text's weight; light mode keeps egui's default.
+- **Rejected:** removing the boost entirely made regular and secondary text too thin, and turning sub-pixel binning off spaced letters unevenly ("Scra pe").
+- **Sample renderer.** The ignored test `theme::tests::text_rendering_samples` renders the title, the Scrape button and a body line with a small software rasterizer, with egui's defaults and with ours, at 1× and 1.25×. Run it with `RETROLOOM_TEXT_SAMPLES=<folder> cargo test --bin retroloom text_rendering_samples -- --ignored`. It samples the atlas nearest-neighbour; egui snaps glyphs to pixels, so the result matches the GPU closely (checked against the owner's crop).
+- **Not yet checked on the owner's screens:** a new installer is needed. DESIGN.md records the text settings.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 89 passed, 1 ignored (the sample renderer).
+- **Committed locally:** not pushed.
 
 ---
 
