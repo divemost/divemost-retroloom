@@ -27,7 +27,38 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
+16. **Linux and macOS builds.** Packaged by `unix.yml` (see "Linux and macOS builds"). They still need a person to try them on a real Mac and a Linux desktop: the window, fonts, the file chooser, the keyring, video playback and the macOS Gatekeeper flow. The macOS app isn't notarized; notarization needs an Apple Developer ID.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · Linux and macOS builds
+
+Branch `feat/foundation`. The owner asked for "a mac and linux version". Rust CI already passed on ubuntu-latest and macos-15-intel. The code already branches on the platform: Windows-only custom title bar, `open`/`xdg-open`, the rfd file chooser through the xdg portal (zbus, no GTK), apple-native keyring and Secret Service.
+
+- **Workflow** `.github/workflows/unix.yml`, "Linux and macOS alpha artifacts" (push to `feat/foundation`, `workflow_dispatch`):
+  - **Linux** (`ubuntu-22.04`, for older glibc):
+    - Builds a release with the developer ID secrets and packs `Retroloom-<version>-Linux-x86_64.tar.gz`: the binary, `retroloom.desktop`, `install.sh`, the PNG and SVG icons, and the licenses. It prints `ldd`.
+    - It then installs the package, runs the app under `xvfb-run` for 20 s, requires that it's still running and that the session log has a **Startup** line (a drawn frame), and uninstalls it.
+  - **macOS:**
+    - Native release builds on `macos-15` (aarch64) and `macos-15-intel` (x86_64) with `MACOSX_DEPLOYMENT_TARGET=11.0`.
+    - A third job combines them with `lipo` into `Retroloom.app`. It fills `packaging/macos/Info.plist` (version, short version, run number) and builds `Retroloom.icns` from `packaging/macos/icon-1024.png` with sips and iconutil.
+    - The app gets an ad-hoc signature, since it isn't notarized; this avoids the "damaged" message. It's packed in `Retroloom-<version>-macOS-universal.dmg` with an Applications link.
+    - The job then starts the app for 20 s and checks the Startup line.
+  - **Pins:** the same pinned checkout and upload-artifact SHAs as `windows.yml`, plus `actions/download-artifact` v7 pinned to `37930b1c…`, resolved with the GitHub API.
+  - **Lint:** actionlint is clean; zizmor (offline) reports no findings.
+- **Packaging files:**
+  - `packaging/linux/install.sh` (POSIX sh, shellcheck and shfmt clean) installs per user to `~/.local/share/retroloom`, links it into `~/.local/bin` and adds the menu entry with an absolute `Exec` and the hicolor icons. `--uninstall` removes them and leaves libraries, backups and logs.
+  - It was tried locally with a throwaway `HOME`. `desktop-file-validate` isn't installed here.
+  - `packaging/macos/icon.svg` is `retroloom.svg` on Apple's 1024 grid (824-point body). `icon-1024.png` was rendered from it with resvg in a scratch project outside the repo.
+- **App:** `ViewportBuilder::with_app_id("Retroloom")` lets Linux desktops match the window to the desktop file (`StartupWMClass=Retroloom`). It must equal the eframe app name, because eframe names the settings folder after the app id; any other value would move existing users' preferences.
+- **README:** macOS and Linux install sections (Gatekeeper's **Open Anyway**, the Documents prompt, the portal and keyring requirements) and the version line.
+- **Not verified yet:**
+  - None of the new CI jobs have run; this commit isn't pushed.
+  - The app hasn't been checked by eye on macOS or a Linux desktop.
+  - Apple Silicon is the first platform where the bindgen miniaudio path is built in CI.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 93 passed.
+- **Committed locally:** not pushed.
 
 ---
 

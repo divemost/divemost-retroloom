@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!-- retroloom.svg on Apple's icon grid: an 824-point body with 100 points of padding. -->
+<g transform="translate(100 100) scale(3.322581) translate(-4 -4)">
+<rect x="4" y="4" width="248" height="248" rx="50" fill="#192d3e"/>
+<path fill="#48dab3" d="M48 44H190V64H208V132H188V152H156V170H176V188H204V214H146V194H126V174H106V152H88V214H48ZM88 80V116H166V80Z" fill-rule="evenodd"/>
+<path fill="#ffb356" d="M48 44H88V80H48Z"/>
+</g>
+</svg>

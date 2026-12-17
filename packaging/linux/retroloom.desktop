@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Retroloom
+GenericName=ROM library manager
+Comment=Add ScreenScraper metadata and artwork to KNULLI game lists
+Exec=retroloom
+Icon=retroloom
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=Retroloom

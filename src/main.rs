@@ -1356,6 +1356,9 @@ fn main() -> eframe::Result {
             .with_inner_size([1440., 900.])
             .with_decorations(!cfg!(target_os = "windows"))
             .with_min_inner_size([900., 550.])
+            // Linux desktops match the window to retroloom.desktop by this name.
+            // It must stay "Retroloom": eframe also names the settings folder after it.
+            .with_app_id("Retroloom")
             .with_icon(icon.clone()),
         ..Default::default()
     };

@@ -1,0 +1,153 @@
+name: Linux and macOS alpha artifacts
+on:
+  push:
+    branches: [feat/foundation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    # The oldest supported Ubuntu, so the binary runs on older glibc too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Compile the release executable
+        shell: bash
+        # Retroloom's ScreenScraper developer ID, built in by build.rs. Never commit it.
+        env:
+          RETROLOOM_DEVID: ${{ secrets.RETROLOOM_DEVID }}
+          RETROLOOM_DEVPASSWORD: ${{ secrets.RETROLOOM_DEVPASSWORD }}
+        run: |
+          if [ -z "$RETROLOOM_DEVID" ] || [ -z "$RETROLOOM_DEVPASSWORD" ]; then
+            echo "::warning::No built-in ScreenScraper developer ID: set the RETROLOOM_DEVID and RETROLOOM_DEVPASSWORD repository secrets. Users of this build must enter their own."
+          fi
+          bash .github/cargo-check.sh build --release --locked
+      - name: Package the tarball
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          name="Retroloom-$version-Linux-x86_64"
+          mkdir -p "dist/$name/fonts"
+          cp target/release/retroloom packaging/linux/retroloom.desktop packaging/linux/install.sh \
+            packaging/retroloom.png packaging/retroloom.svg LICENSE packaging/PLAYBACK-LICENSES.txt "dist/$name/"
+          cp packaging/fonts/*.txt "dist/$name/fonts/"
+          chmod 755 "dist/$name/retroloom" "dist/$name/install.sh"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          echo "Shared libraries the binary links:"
+          ldd target/release/retroloom
+      - name: Install, start and uninstall
+        shell: bash
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+          dir=$(find dist -mindepth 1 -maxdepth 1 -type d)
+          sh "$dir/install.sh"
+          test -x "$HOME/.local/share/retroloom/retroloom"
+          grep -q "^Exec=$HOME/.local/share/retroloom/retroloom$" "$HOME/.local/share/applications/retroloom.desktop"
+          # Still running after 20 s (timeout's 124) and a Startup line logged means a frame was drawn.
+          status=0
+          xvfb-run -a timeout 20 "$HOME/.local/bin/retroloom" || status=$?
+          # A fresh runner has exactly one session log.
+          log=$(find "$HOME/Documents/Retroloom/Logs" -name 'retroloom-*.log' | head -n 1)
+          cat "$log"
+          if [ "$status" -ne 124 ]; then echo "::error::Retroloom exited with $status"; exit 1; fi
+          grep -q "Startup" "$log"
+          sh "$dir/install.sh" --uninstall
+          test ! -e "$HOME/.local/bin/retroloom"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Retroloom-Linux-x86_64-alpha
+          if-no-files-found: error
+          path: dist/*.tar.gz
+
+  macos-build:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: aarch64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Compile the release executable
+        shell: bash
+        env:
+          RETROLOOM_DEVID: ${{ secrets.RETROLOOM_DEVID }}
+          RETROLOOM_DEVPASSWORD: ${{ secrets.RETROLOOM_DEVPASSWORD }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          if [ -z "$RETROLOOM_DEVID" ] || [ -z "$RETROLOOM_DEVPASSWORD" ]; then
+            echo "::warning::No built-in ScreenScraper developer ID: set the RETROLOOM_DEVID and RETROLOOM_DEVPASSWORD repository secrets. Users of this build must enter their own."
+          fi
+          bash .github/cargo-check.sh build --release --locked
+          mkdir -p out && cp target/release/retroloom "out/retroloom-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+          path: out/retroloom-${{ matrix.arch }}
+
+  macos:
+    needs: macos-build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: macos-*
+          merge-multiple: true
+          path: out
+      - name: Build the universal app and disk image
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          app=dist/Retroloom.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts"
+          lipo -create out/retroloom-aarch64 out/retroloom-x86_64 -output "$app/Contents/MacOS/retroloom"
+          chmod 755 "$app/Contents/MacOS/retroloom"
+          lipo -info "$app/Contents/MacOS/retroloom"
+          sed -e "s/@VERSION@/$version/" -e "s/@SHORT_VERSION@/${version%%-*}/" -e "s/@BUILD@/$GITHUB_RUN_NUMBER/" \
+            packaging/macos/Info.plist >"$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          set=icon.iconset && mkdir "$set"
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" packaging/macos/icon-1024.png --out "$set/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z "$double" "$double" packaging/macos/icon-1024.png --out "$set/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$set" -o "$app/Contents/Resources/Retroloom.icns"
+          cp LICENSE packaging/PLAYBACK-LICENSES.txt "$app/Contents/Resources/"
+          cp packaging/fonts/*.txt "$app/Contents/Resources/fonts/"
+          # Not notarized: an ad-hoc signature keeps Gatekeeper from calling it damaged.
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ln -s /Applications dist/Applications
+          hdiutil create -volname Retroloom -srcfolder dist -ov -format UDZO "Retroloom-$version-macOS-universal.dmg"
+      - name: Start the app
+        shell: bash
+        run: |
+          dist/Retroloom.app/Contents/MacOS/retroloom &
+          pid=$!
+          sleep 20
+          # A fresh runner has exactly one session log.
+          log=$(find "$HOME/Documents/Retroloom/Logs" -name 'retroloom-*.log' | head -n 1)
+          cat "$log"
+          if ! kill -0 "$pid"; then echo "::error::Retroloom exited early"; exit 1; fi
+          kill "$pid"
+          grep -q "Startup" "$log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Retroloom-macOS-universal-alpha
+          if-no-files-found: error
+          path: "*.dmg"

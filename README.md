@@ -2,7 +2,7 @@
 
 **Scrape your retro handheld's game library from your computer.** Retroloom reads the ROM folders of a KNULLI card (or a copy of one), looks every game up on [ScreenScraper](https://www.screenscraper.fr), and writes names, descriptions, covers, screenshots and videos into each system's `gamelist.xml`. Everything lands next to the games, so the handheld shows it offline.
 
-Version 0.1.0-alpha.4 · Windows and Linux · [GPL-3.0-only](LICENSE)
+Version 0.1.0-alpha.4 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
 
 > **Alpha.** It works on real libraries, but test on a copy of your card first. Device compatibility and some ScreenScraper details are still being verified (see [Status](#status)).
 
@@ -26,7 +26,15 @@ Version 0.1.0-alpha.4 · Windows and Linux · [GPL-3.0-only](LICENSE)
 - Only one Retroloom window runs at a time; open other libraries from it.
 - To uninstall, use **Settings → Apps → Installed apps**. Your library, backups and logs stay where they are.
 
-**Linux:** build from source (see [Development](#development)).
+**macOS** (Apple Silicon and Intel, macOS 11 or later): download **Retroloom-macOS-universal-alpha** from the newest successful run on the [Linux and macOS alpha artifacts](https://github.com/divemost/divemost-retroloom/actions/workflows/unix.yml?query=branch%3Afeat%2Ffoundation) page. Open the disk image and drag Retroloom to Applications.
+
+- The app isn't notarized by Apple, so macOS blocks the first start. Open it once, then go to **System Settings → Privacy & Security**, choose **Open Anyway** for Retroloom and confirm.
+- macOS may ask to let Retroloom use your Documents folder; that's where its backups and logs go by default.
+
+**Linux** (x86_64; Ubuntu 22.04, Debian 12 or newer): download **Retroloom-Linux-x86_64-alpha** from the same page and extract the `.tar.gz`. Run `./install.sh` to add Retroloom to your applications menu for your user only, or start `./retroloom` directly. `./install.sh --uninstall` removes it again.
+
+- Folder pickers use your desktop's file chooser portal (`xdg-desktop-portal`), and saved accounts use the system keyring (Secret Service, as in GNOME Keyring or KWallet). Most desktops include both.
+- Building from source works too; see [Development](#development).
 
 ## Quick start
 
