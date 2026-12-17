@@ -28,7 +28,30 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
 16. **Linux and macOS builds.** Packaged by `unix.yml` (see "Linux and macOS builds"). They still need a person to try them on a real Mac and a Linux desktop: the window, fonts, the file chooser, the keyring, video playback and the macOS Gatekeeper flow. The macOS app isn't notarized; notarization needs an Apple Developer ID.
+17. **Unmaintained dependencies.** `cargo audit` warns that `chrono` (RUSTSEC-2026-0543), which Retroloom uses for local times in the API log (`src/api_log.rs`), and zbus_names, zvariant and zvariant_derive (via rfd and keyring) are unmaintained. There are no vulnerabilities. Consider replacing chrono, e.g. with `jiff` or `time`.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-17 · Claude · Prepare 0.1.0-beta.1 (draft release)
+
+The owner asked: "Prepare the 0.1.0-beta.1 release: bump the version, make the workflows build on main and on tags and attach the files to a draft GitHub release. Don't publish yet."
+
+- **Version:** `0.1.0-beta.1` in Cargo.toml and Cargo.lock (the only lock change), `packaging/retroloom.iss` (AppVersion, OutputBaseFilename, VersionInfoVersion `0.1.0.101`) and the README.
+  - The fourth file-version number follows a documented scheme: alpha n is n, beta n is 100 + n, rc n is 200 + n, a release is 1000.
+  - The new test `installer_version_matches_cargo` checks the installer script against `CARGO_PKG_VERSION`. The macOS Info.plist and Windows exe metadata already follow Cargo.
+- **Workflows:**
+  - `windows.yml` is now "Windows build" and `unix.yml` "Linux and macOS builds". Both run on pushes to `main`, `feat/foundation` and `v*` tags, on `workflow_dispatch`, and on `workflow_call`, with the two developer ID secrets declared optional.
+  - Artifact names lost "-alpha", and the Windows checkout no longer persists credentials.
+  - **New `release.yml`** ("Draft release", `workflow_dispatch`):
+    - It calls both build workflows with the secrets passed explicitly. Its draft job, which only runs on `main` with `contents: write`, downloads the `Retroloom-*` artifacts and requires exactly the three packages for the Cargo version.
+    - It writes `SHA256SUMS.txt`, then creates draft release `v<version>` (marked pre-release when the version has a `-`), targeting the run's commit, with `docs/release-notes/<version>.md` as notes. On a rerun it updates the draft and re-uploads with `--clobber`.
+    - It refuses to touch a published release. The tag is only created when someone publishes the draft.
+  - **Lint:** actionlint is clean. zizmor (offline) reports only `ci.yml`'s existing artipacked warnings and two help notes suggesting a newer syntax for workflows in the same repo; the documented `./.github/workflows/…` form was kept.
+- **Release notes:** `docs/release-notes/0.1.0-beta.1.md`. Facts checked: 36 KNULLI systems in `src/systems.rs`, 18 languages, issues enabled.
+- **Checks:**
+  - `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 94 passed.
+  - `cargo audit` (with a temporary advisory DB, since `~/.cargo` is read-only in the sandbox): 0 vulnerabilities, 7 unmaintained warnings. They are `chrono` (RUSTSEC-2026-0543; used for local times in the API log) and zbus_names, zvariant and zvariant_derive (RUSTSEC-2026-0370/0371/0372, through rfd and keyring). See Open item 17.
 
 ---
 

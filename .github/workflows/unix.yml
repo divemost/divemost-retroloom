@@ -1,8 +1,16 @@
-name: Linux and macOS alpha artifacts
+name: Linux and macOS builds
 on:
   push:
-    branches: [feat/foundation]
+    branches: [main, feat/foundation]
+    tags: ["v*"]
   workflow_dispatch:
+  # release.yml builds through this workflow and attaches the files to a draft release.
+  workflow_call:
+    secrets:
+      RETROLOOM_DEVID:
+        required: false
+      RETROLOOM_DEVPASSWORD:
+        required: false
 permissions:
   contents: read
 jobs:
@@ -59,7 +67,7 @@ jobs:
           test ! -e "$HOME/.local/bin/retroloom"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: Retroloom-Linux-x86_64-alpha
+          name: Retroloom-Linux-x86_64
           if-no-files-found: error
           path: dist/*.tar.gz
 
@@ -148,6 +156,6 @@ jobs:
           grep -q "Startup" "$log"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: Retroloom-macOS-universal-alpha
+          name: Retroloom-macOS-universal
           if-no-files-found: error
           path: "*.dmg"

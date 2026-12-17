@@ -1495,6 +1495,33 @@ mod tests {
         assert_eq!(*run(&mut app).last().unwrap(), open);
     }
 
+    /// The Windows installer states the version twice by hand; both must
+    /// follow Cargo.toml, including the four-number file version.
+    #[test]
+    fn installer_version_matches_cargo() {
+        let iss = include_str!("../packaging/retroloom.iss");
+        let field = |key: &str| {
+            iss.lines()
+                .find_map(|l| l.strip_prefix(key))
+                .unwrap_or_else(|| panic!("{key} missing"))
+        };
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(field("AppVersion="), version);
+        assert_eq!(
+            field("OutputBaseFilename="),
+            format!("Retroloom-{version}-Setup")
+        );
+        let (core, pre) = version.split_once('-').unwrap_or((version, ""));
+        let fourth = match pre.split_once('.') {
+            None if pre.is_empty() => 1000,
+            Some(("alpha", n)) => n.parse::<u32>().unwrap(),
+            Some(("beta", n)) => 100 + n.parse::<u32>().unwrap(),
+            Some(("rc", n)) => 200 + n.parse::<u32>().unwrap(),
+            _ => panic!("unexpected pre-release {pre}"),
+        };
+        assert_eq!(field("VersionInfoVersion="), format!("{core}.{fourth}"));
+    }
+
     #[test]
     fn a_picked_media_tab_stays_when_another_game_is_selected() {
         let mut app = Desktop::default();

@@ -1,0 +1,60 @@
+name: Draft release
+# Run by hand on main. Builds Windows, macOS and Linux, then creates or updates
+# a DRAFT GitHub release for the version in Cargo.toml (tag v<version>) with the
+# three packages and their checksums. Publishing stays a manual step on GitHub;
+# the tag is created only then.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+    secrets:
+      RETROLOOM_DEVID: ${{ secrets.RETROLOOM_DEVID }}
+      RETROLOOM_DEVPASSWORD: ${{ secrets.RETROLOOM_DEVPASSWORD }}
+  unix:
+    uses: ./.github/workflows/unix.yml
+    secrets:
+      RETROLOOM_DEVID: ${{ secrets.RETROLOOM_DEVID }}
+      RETROLOOM_DEVPASSWORD: ${{ secrets.RETROLOOM_DEVPASSWORD }}
+  draft:
+    needs: [windows, unix]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: Retroloom-*
+          path: artifacts
+      - name: Create or update the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          tag="v$version"
+          notes="docs/release-notes/$version.md"
+          test -f "$notes" || { echo "::error::Write $notes first"; exit 1; }
+          mkdir upload
+          find artifacts -type f \( -name "Retroloom-$version-Setup.exe" -o -name "Retroloom-$version-macOS-universal.dmg" \
+            -o -name "Retroloom-$version-Linux-x86_64.tar.gz" \) -exec cp {} upload/ \;
+          count=$(find upload -type f | wc -l)
+          if [ "$count" -ne 3 ]; then echo "::error::Expected 3 packages for $version, found $count"; exit 1; fi
+          (cd upload && sha256sum -- * >SHA256SUMS.txt && cat SHA256SUMS.txt)
+          prerelease=()
+          case "$version" in *-*) prerelease=(--prerelease) ;; esac
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
+            # Never change a published release.
+            if [ "$draft" != "true" ]; then echo "::error::$tag is already published"; exit 1; fi
+            gh release edit "$tag" --target "$GITHUB_SHA" --title "Retroloom $version" --notes-file "$notes" "${prerelease[@]}"
+            gh release upload "$tag" upload/* --clobber
+          else
+            gh release create "$tag" --draft "${prerelease[@]}" --target "$GITHUB_SHA" \
+              --title "Retroloom $version" --notes-file "$notes" upload/*
+          fi

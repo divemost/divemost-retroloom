@@ -1,8 +1,16 @@
-name: Windows alpha artifacts
+name: Windows build
 on:
   push:
-    branches: [feat/foundation]
+    branches: [main, feat/foundation]
+    tags: ["v*"]
   workflow_dispatch:
+  # release.yml builds through this workflow and attaches the files to a draft release.
+  workflow_call:
+    secrets:
+      RETROLOOM_DEVID:
+        required: false
+      RETROLOOM_DEVPASSWORD:
+        required: false
 permissions:
   contents: read
 jobs:
@@ -10,6 +18,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Compile the release executable
         shell: bash
         # Retroloom's ScreenScraper developer ID, built in by build.rs. Never commit it.
@@ -36,7 +46,7 @@ jobs:
           if ($remove.ExitCode -or (Test-Path "$dir\retroloom.exe")) { throw "Uninstall failed" }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: Retroloom-Windows-x64-alpha
+          name: Retroloom-Windows-x64
           if-no-files-found: error
           path: |
             target/release/retroloom.exe
