@@ -84,6 +84,10 @@ pub struct Options {
     pub preview: bool,
     #[serde(skip)]
     pub repair_cover: bool,
+    /// Where gamelist backups go. Empty keeps them next to the gamelist; the
+    /// desktop app fills in Documents/Retroloom/Backup unless changed.
+    pub backup_dir: PathBuf,
+    pub keep_backups: crate::storage::Keep,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -99,11 +103,19 @@ impl Default for Options {
             matches: HashMap::new(),
             preview: true,
             repair_cover: false,
+            backup_dir: PathBuf::new(),
+            keep_backups: Default::default(),
         }
     }
 }
 
 impl Options {
+    pub fn backups(&self) -> gamelist::Backups {
+        gamelist::Backups {
+            dir: self.backup_dir.clone(),
+            keep: self.keep_backups,
+        }
+    }
     /// Force a new lookup even for marked games, preserving every media reference.
     pub fn metadata_refresh(&self) -> Self {
         Self {
@@ -135,6 +147,7 @@ pub fn import_cover(
     root: &Path,
     rom: &Rom,
     bytes: &[u8],
+    backups: &gamelist::Backups,
     ctl: &Control,
 ) -> io::Result<Option<PathBuf>> {
     let (dir, key) = location(root, rom)?;
@@ -168,7 +181,7 @@ pub fn import_cover(
         if after == xml {
             return Ok(None);
         }
-        gamelist::commit(&dir, before.as_deref(), &after)
+        gamelist::commit(&dir, before.as_deref(), &after, backups)
     };
     let result = publish();
     // Don't leave an unreferenced image behind. A reused identical file stays.
@@ -962,7 +975,8 @@ pub async fn run(
                 (batch.send)(Event::Preview(dir.clone(), after));
             } else if !control.stopped() {
                 if after != xml {
-                    let backup = gamelist::commit(&dir, before.as_deref(), &after)?;
+                    let backup =
+                        gamelist::commit(&dir, before.as_deref(), &after, &settings.backups())?;
                     summary.systems_written += 1;
                     (batch.send)(Event::Saved(dir.clone(), backup));
                 }

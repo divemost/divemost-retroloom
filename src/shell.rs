@@ -351,7 +351,7 @@ impl Desktop {
                     } else if self.info.starts_with("Stopped") || !self.errors.is_empty() {
                         ui.label(icon(ic::TRIANGLE_ALERT).color(ui.visuals().warn_fg_color));
                     }
-                    let reserve = if self.backups.is_empty() { 148. } else { 258. };
+                    let reserve = 148.;
                     ui.add_sized(
                         [(ui.available_width() - reserve).max(100.), 30.],
                         Button::new(&self.info)
@@ -365,13 +365,6 @@ impl Desktop {
                         // While the log is open, its toggle sits in the log's header.
                         if !self.activity.open && log_panel::toggle(ui, false) {
                             self.activity.open = true;
-                        }
-                        if !self.backups.is_empty() {
-                            ui.menu_button("Backups", |ui| {
-                                for p in &self.backups {
-                                    ui.label(p.display().to_string());
-                                }
-                            });
                         }
                     });
                 });

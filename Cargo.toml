@@ -29,6 +29,8 @@ symphonia = { version = "0.6.1", default-features = false, features = ["aac", "i
 miniaudio = { version = "0.12.2", package = "om-fork-miniaudio", default-features = false }
 # Local time for the API log.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# The Documents folder for backups and logs.
+dirs = "6"
 [dev-dependencies]
 sevenz-rust2 = {version = "0.28", default-features = false, features = ["compress","util"]}
 [profile.dev]

@@ -20,6 +20,7 @@ use retroloom::{
     metadata::MediaKind,
     roms::{self, Rom},
     screenscraper::{Client, Credentials, built_in_developer},
+    storage::{self, Keep},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -55,6 +56,9 @@ struct Preferences {
     recent: Vec<PathBuf>,
     /// Show API log times in UTC instead of the computer's time zone.
     log_utc: bool,
+    /// Where each session's API log is saved. Empty is Documents/Retroloom/Logs.
+    log_dir: PathBuf,
+    keep_logs: Keep,
 }
 
 const RECENT_LIBRARIES: usize = 8;
@@ -155,7 +159,6 @@ struct Desktop {
     reveal: bool,
     total: usize,
     started: HashSet<PathBuf>,
-    backups: Vec<PathBuf>,
     confirm: Option<Vec<Rom>>,
     progress: HashMap<PathBuf, RowState>,
     current: Option<PathBuf>,
@@ -276,6 +279,55 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "game" } else { "games" }
 }
 
+/// A folder setting: the folder in use, then **Change…**, **Open** and, once
+/// changed, **Use default**. Returns whether the folder changed, and a message
+/// when it couldn't be opened.
+fn folder_setting(
+    ui: &mut Ui,
+    label: &str,
+    current: &Path,
+    chosen: &mut PathBuf,
+) -> (bool, Option<String>) {
+    let mut changed = false;
+    let mut problem = None;
+    ui.label(RichText::new(label).strong());
+    let path = current.display().to_string();
+    ui.add(Label::new(RichText::new(&path).weak()).truncate())
+        .on_hover_text(&path);
+    ui.horizontal(|ui| {
+        if ui.button("Change…").clicked()
+            && let Some(dir) = rfd::FileDialog::new().set_directory(current).pick_folder()
+        {
+            *chosen = dir;
+            changed = true;
+        }
+        if ui.button("Open").clicked() {
+            let opened = std::fs::create_dir_all(current)
+                .map_err(|e| e.to_string())
+                .and_then(|_| inspector::open_external(current));
+            if opened.is_err() {
+                problem = Some(format!("Couldn't open {path}"));
+            }
+        }
+        if !chosen.as_os_str().is_empty() && ui.button("Use default").clicked() {
+            chosen.clear();
+            changed = true;
+        }
+    });
+    (changed, problem)
+}
+
+/// "Keep the last [n] <what>". Returns whether the number changed.
+fn keep_setting(ui: &mut Ui, what: &str, keep: &mut Keep) -> bool {
+    ui.horizontal(|ui| {
+        ui.label("Keep the last");
+        let changed = ui.add(DragValue::new(&mut keep.0).range(1..=100)).changed();
+        ui.label(what);
+        changed
+    })
+    .inner
+}
+
 /// `None` without a complete saved account, otherwise whether ScreenScraper
 /// accepted it. A locked keyring counts as no account.
 fn account_status(log: retroloom::api_log::ApiLog) -> Option<bool> {
@@ -354,7 +406,6 @@ impl Desktop {
         self.current = None;
         self.previewing = preview;
         self.preview.clear();
-        self.backups.clear();
         let root = self.root.clone();
         let mut opt = if repair {
             self.prefs.options.cover_repair()
@@ -364,6 +415,7 @@ impl Desktop {
             self.prefs.options.clone()
         };
         opt.preview = preview;
+        opt.backup_dir = self.backup_folder();
         let aliases = self.prefs.aliases.clone();
         self.start("Checking ScreenScraper account…", move |tx, ctl| {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -497,6 +549,50 @@ impl Desktop {
         }
     }
 
+    /// The chosen backup folder, or Documents/Retroloom/Backup.
+    fn backup_folder(&self) -> PathBuf {
+        let dir = &self.prefs.options.backup_dir;
+        if dir.as_os_str().is_empty() {
+            storage::default_folder("Backup")
+        } else {
+            dir.clone()
+        }
+    }
+
+    /// The chosen log folder, or Documents/Retroloom/Logs.
+    fn log_folder(&self) -> PathBuf {
+        let dir = &self.prefs.log_dir;
+        if dir.as_os_str().is_empty() {
+            storage::default_folder("Logs")
+        } else {
+            dir.clone()
+        }
+    }
+
+    /// Starts this session's log file in the log folder and drops the oldest
+    /// beyond the number to keep. Called at startup and when the folder changes.
+    /// Saving logs is best effort: a folder that can't be written leaves the log
+    /// in memory only, with a warning in the log itself.
+    fn start_log_file(&mut self) {
+        let folder = self.log_folder();
+        let name = format!(
+            "retroloom-{}.log",
+            chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
+        );
+        let file =
+            std::fs::create_dir_all(&folder).and_then(|_| std::fs::File::create(folder.join(name)));
+        match file {
+            Ok(file) => {
+                self.activity.log.save_to(file);
+                let _ = storage::prune(&folder, "retroloom-", ".log", self.prefs.keep_logs);
+            }
+            Err(_) => self
+                .activity
+                .log
+                .error("Couldn't save the log. Check the log folder in Settings."),
+        }
+    }
+
     /// Checks the saved account in the background, without taking the job slot,
     /// so it can run while the last library opens. Sends `None` when no
     /// complete account is saved.
@@ -541,7 +637,6 @@ impl Desktop {
                     if self.root != root {
                         self.scope = Scope::All;
                         self.progress.clear();
-                        self.backups.clear();
                         self.review = false;
                         self.preview.clear();
                         self.status.clear();
@@ -650,7 +745,6 @@ impl Desktop {
                             }
                         }
                     }
-                    Event::Saved(_, Some(path)) => self.backups.push(path),
                     Event::Skipped(p, shadowed) => {
                         self.notes.insert(
                             p,
@@ -842,6 +936,41 @@ impl Desktop {
         });
         ui.weak("Clear all media types to download metadata only.");
     }
+    fn storage_settings(&mut self, ui: &mut Ui) {
+        ui.heading("Backups and logs");
+        let backups = self.backup_folder();
+        let (_, problem) = folder_setting(
+            ui,
+            "Gamelist backups",
+            &backups,
+            &mut self.prefs.options.backup_dir,
+        );
+        keep_setting(
+            ui,
+            "backups per gamelist",
+            &mut self.prefs.options.keep_backups,
+        );
+        ui.weak("A gamelist also holds play counts, favorites and your own edits, which a new scrape can't bring back.");
+        ui.add_space(6.);
+        let logs = self.log_folder();
+        let (moved, problem2) = folder_setting(ui, "API logs", &logs, &mut self.prefs.log_dir);
+        if moved {
+            self.start_log_file();
+        }
+        if keep_setting(ui, "logs", &mut self.prefs.keep_logs) {
+            let _ = storage::prune(
+                &self.log_folder(),
+                "retroloom-",
+                ".log",
+                self.prefs.keep_logs,
+            );
+        }
+        ui.weak("Each session's API log is saved here as it happens. It holds no account details, URLs or file names.");
+        if let Some(problem) = problem.or(problem2) {
+            self.info = problem;
+        }
+    }
+
     fn library_settings(&mut self, ui: &mut Ui) {
         let o = &mut self.prefs.options;
         ui.heading("KNULLI / Batocera · gamelist.xml");
@@ -850,7 +979,9 @@ impl Desktop {
             ui.selectable_value(&mut o.policy, Policy::Fill, "Fill gaps");
             ui.selectable_value(&mut o.policy, Policy::Replace, "Replace scraped fields");
         });
-        ui.weak("Retroloom backs up existing gamelists before writing changes.");
+        ui.weak("Before changing a gamelist.xml, Retroloom copies it to the backup folder below.");
+        ui.add_space(10.);
+        self.storage_settings(ui);
         ui.add_space(10.);
         ui.heading("Appearance");
         ui.horizontal(|ui| {
@@ -1149,6 +1280,7 @@ fn main() -> eframe::Result {
             ));
             cc.egui_ctx.set_theme(app.prefs.theme);
             theme::install(&cc.egui_ctx);
+            app.start_log_file();
             app.check_account(&cc.egui_ctx);
             if let Some(root) = std::env::args_os().nth(1) {
                 app.scan(root.into())

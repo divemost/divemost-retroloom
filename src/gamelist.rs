@@ -2,6 +2,7 @@
 use crate::{
     export::{GameEntry, relative, render},
     roms::safe,
+    storage::{Keep, folder_label, prune},
 };
 use roxmltree::{Document, Node};
 use std::{
@@ -245,14 +246,19 @@ pub fn read(dir: &Path) -> io::Result<Option<String>> {
     Ok(Some(xml))
 }
 
-/// Backups are `gamelist-*.bak`. A staged new document is `.gamelist-staging-*.tmp`,
-/// so a leftover from an interrupted write is never mistaken for a backup.
-fn stage(dir: &Path, xml: &str, backup: bool) -> io::Result<tempfile::NamedTempFile> {
-    let (prefix, suffix) = if backup {
-        ("gamelist-", ".bak")
-    } else {
-        (".gamelist-staging-", ".tmp")
-    };
+/// Where the previous `gamelist.xml` is copied before it is replaced.
+#[derive(Clone, Debug, Default)]
+pub struct Backups {
+    /// `<dir>/<folder label>/gamelist-<local time>.xml`, keeping the newest
+    /// `keep`. Empty keeps an unpruned `gamelist-*.bak` next to the gamelist;
+    /// the desktop app always sets a folder.
+    pub dir: PathBuf,
+    pub keep: Keep,
+}
+
+/// A staged new document is `.gamelist-staging-*.tmp`, so a leftover from an
+/// interrupted write is never mistaken for a backup.
+fn stage(dir: &Path, xml: &str, prefix: &str, suffix: &str) -> io::Result<tempfile::NamedTempFile> {
     let mut temp = tempfile::Builder::new()
         .prefix(prefix)
         .suffix(suffix)
@@ -262,7 +268,45 @@ fn stage(dir: &Path, xml: &str, backup: bool) -> io::Result<tempfile::NamedTempF
     Ok(temp)
 }
 
-pub fn commit(dir: &Path, before: Option<&str>, after: &str) -> io::Result<Option<PathBuf>> {
+/// Writes and syncs the backup of `xml` (the gamelist of system folder `dir`)
+/// before anything is replaced. A failure here stops the write.
+fn back_up(backups: &Backups, dir: &Path, xml: &str) -> io::Result<PathBuf> {
+    if backups.dir.as_os_str().is_empty() {
+        let (_, path) = stage(dir, xml, "gamelist-", ".bak")?
+            .keep()
+            .map_err(|e| e.error)?;
+        return Ok(path);
+    }
+    let folder = backups.dir.join(folder_label(dir));
+    std::fs::create_dir_all(&folder)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+    let mut n = 1;
+    let (path, mut file) = loop {
+        let name = if n == 1 {
+            format!("gamelist-{stamp}.xml")
+        } else {
+            format!("gamelist-{stamp}_{n}.xml")
+        };
+        let path = folder.join(name);
+        match File::create_new(&path) {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    file.write_all(xml.as_bytes())?;
+    file.sync_all()?;
+    // Pruning only tidies up; a failure must not stop the scrape.
+    let _ = prune(&folder, "gamelist-", ".xml", backups.keep);
+    Ok(path)
+}
+
+pub fn commit(
+    dir: &Path,
+    before: Option<&str>,
+    after: &str,
+    backups: &Backups,
+) -> io::Result<Option<PathBuf>> {
     parse(after)?;
     if !safe(dir) {
         return Err(io::Error::other("Unsafe directory"));
@@ -285,7 +329,7 @@ pub fn commit(dir: &Path, before: Option<&str>, after: &str) -> io::Result<Optio
     };
     lock.try_lock()
         .map_err(|_| io::Error::other("Another export is in progress"))?;
-    let temp = stage(dir, after, false)?;
+    let temp = stage(dir, after, ".gamelist-staging-", ".tmp")?;
     if let Some(old) = before {
         let contents =
             read(dir)?.ok_or_else(|| io::Error::other("Gamelist disappeared. Scan again."))?;
@@ -295,7 +339,7 @@ pub fn commit(dir: &Path, before: Option<&str>, after: &str) -> io::Result<Optio
         if old == after {
             return Ok(None);
         }
-        let (_, backup) = stage(dir, old, true)?.keep().map_err(|e| e.error)?;
+        let backup = back_up(backups, dir, old)?;
         temp.persist(&target).map_err(|e| e.error)?;
         Ok(Some(backup))
     } else {

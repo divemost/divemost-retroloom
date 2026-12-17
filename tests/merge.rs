@@ -21,12 +21,12 @@ fn patch_and_recover() {
     assert!(replaced.contains("Één &amp; &lt;two&gt;"));
     assert!(replaced.contains("<favorite>true</favorite>"));
     assert!(replaced.contains("<extension><custom/></extension>"));
-    commit(dir.path(), None, original).unwrap();
-    let backup = commit(dir.path(), Some(original), &replaced)
+    commit(dir.path(), None, original, &Backups::default()).unwrap();
+    let backup = commit(dir.path(), Some(original), &replaced, &Backups::default())
         .unwrap()
         .unwrap();
     assert_eq!(std::fs::read_to_string(backup).unwrap(), original);
-    assert!(commit(dir.path(), Some(original), &preview).is_err());
+    assert!(commit(dir.path(), Some(original), &preview, &Backups::default()).is_err());
     assert_eq!(read(dir.path()).unwrap().unwrap(), replaced);
     assert!(
         merge(
@@ -49,13 +49,21 @@ fn concurrent_writer_cannot_publish_or_replace() {
     let guard = std::fs::File::create_new(dir.path().join(".retroloom.lock")).unwrap();
     guard.try_lock().unwrap();
     let original = "<gameList/>";
-    assert!(commit(dir.path(), None, original).is_err());
+    assert!(commit(dir.path(), None, original, &Backups::default()).is_err());
     assert!(read(dir.path()).unwrap().is_none());
     drop(guard);
-    commit(dir.path(), None, original).unwrap();
+    commit(dir.path(), None, original, &Backups::default()).unwrap();
     let guard = std::fs::File::open(dir.path().join(".retroloom.lock")).unwrap();
     guard.try_lock().unwrap();
-    assert!(commit(dir.path(), Some(original), "<gameList></gameList>").is_err());
+    assert!(
+        commit(
+            dir.path(),
+            Some(original),
+            "<gameList></gameList>",
+            &Backups::default()
+        )
+        .is_err()
+    );
     assert_eq!(read(dir.path()).unwrap().as_deref(), Some(original));
 }
 
@@ -90,10 +98,15 @@ fn absolute_unusual_and_duplicate_paths_do_not_block_the_system() {
 #[test]
 fn staged_files_are_not_named_like_backups() {
     let dir = tempfile::tempdir().unwrap();
-    commit(dir.path(), None, "<gameList/>").unwrap();
-    let backup = commit(dir.path(), Some("<gameList/>"), "<gameList></gameList>")
-        .unwrap()
-        .unwrap();
+    commit(dir.path(), None, "<gameList/>", &Backups::default()).unwrap();
+    let backup = commit(
+        dir.path(),
+        Some("<gameList/>"),
+        "<gameList></gameList>",
+        &Backups::default(),
+    )
+    .unwrap()
+    .unwrap();
     let names: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -143,4 +156,68 @@ fn catalogue_and_description_round_trip_without_transport_fields() {
     assert_eq!(fields["retroloom_size"], "12345");
     assert_eq!(fields["retroloom_families"], "Clouds");
     assert_eq!(fields["retroloom_classifications"], "PEGI · 7");
+}
+
+#[test]
+fn backups_go_to_the_backup_folder_and_only_the_newest_are_kept() {
+    let library = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let dir = library.path().join("gba");
+    std::fs::create_dir(&dir).unwrap();
+    let backups = Backups {
+        dir: store.path().into(),
+        keep: retroloom::storage::Keep(2),
+    };
+    commit(&dir, None, "<gameList/>", &backups).unwrap();
+    let mut previous = "<gameList/>".to_owned();
+    let mut last = None;
+    for n in 1..=3 {
+        let next = format!("<gameList><game><path>./{n}.gba</path></game></gameList>");
+        let backup = commit(&dir, Some(&previous), &next, &backups)
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), previous);
+        previous = next;
+        last = Some(backup);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let folder = last.unwrap().parent().unwrap().to_owned();
+    assert!(folder.starts_with(store.path()));
+    assert!(
+        folder
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with("_gba")
+    );
+    let kept: Vec<_> = std::fs::read_dir(&folder).unwrap().collect();
+    assert_eq!(kept.len(), 2, "only the newest two backups stay");
+    // Nothing is left next to the gamelist but the gamelist and its lock.
+    let mut beside: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    beside.sort();
+    assert_eq!(beside, [".retroloom.lock", "gamelist.xml"]);
+}
+
+#[test]
+fn an_unwritable_backup_folder_leaves_the_gamelist_unchanged() {
+    let library = tempfile::tempdir().unwrap();
+    let dir = library.path().join("gba");
+    std::fs::create_dir(&dir).unwrap();
+    commit(&dir, None, "<gameList/>", &Backups::default()).unwrap();
+    // A file where the backup folder should be can't hold backups.
+    let blocker = library.path().join("not-a-folder");
+    std::fs::write(&blocker, "x").unwrap();
+    let backups = Backups {
+        dir: blocker,
+        keep: Default::default(),
+    };
+    assert!(commit(&dir, Some("<gameList/>"), "<gameList></gameList>", &backups).is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("gamelist.xml")).unwrap(),
+        "<gameList/>"
+    );
 }

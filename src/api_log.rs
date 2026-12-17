@@ -53,24 +53,56 @@ impl Entry {
     }
 }
 
+/// The last [`CAPACITY`] entries in memory, plus every entry appended to the
+/// session's log file when one is set. Both hold the same sanitized lines.
 #[derive(Clone, Default)]
-pub struct ApiLog(Arc<Mutex<VecDeque<Arc<Entry>>>>);
+pub struct ApiLog {
+    entries: Arc<Mutex<VecDeque<Arc<Entry>>>>,
+    file: Arc<Mutex<Option<std::io::BufWriter<std::fs::File>>>>,
+}
 
 impl ApiLog {
     fn push(&self, level: Level, text: String) {
         let at = SystemTime::now();
-        let mut entries = self.0.lock().unwrap();
+        let entry = Arc::new(Entry { at, level, text });
+        if let Some(file) = self.file.lock().unwrap().as_mut() {
+            use std::io::Write;
+            let at = chrono::DateTime::<chrono::Local>::from(at);
+            // A full disk only loses log lines, never the scrape.
+            let _ = writeln!(
+                file,
+                "{}  {:8}  {}",
+                at.format("%Y-%m-%d %H:%M:%S %:z"),
+                level.label(),
+                entry.text
+            )
+            .and_then(|_| file.flush());
+        }
+        let mut entries = self.entries.lock().unwrap();
         if entries.len() == CAPACITY {
             entries.pop_front();
         }
-        entries.push_back(Arc::new(Entry { at, level, text }));
+        entries.push_back(entry);
+    }
+
+    /// From now on, also append each entry to `file` (a new session log).
+    pub fn save_to(&self, file: std::fs::File) {
+        use std::io::Write;
+        let mut file = std::io::BufWriter::new(file);
+        let _ = writeln!(
+            file,
+            "Retroloom {} | ScreenScraper API log",
+            env!("CARGO_PKG_VERSION")
+        )
+        .and_then(|_| file.flush());
+        *self.file.lock().unwrap() = Some(file);
     }
 
     pub fn snapshot(&self) -> Vec<Arc<Entry>> {
-        self.0.lock().unwrap().iter().cloned().collect()
+        self.entries.lock().unwrap().iter().cloned().collect()
     }
     pub fn clear(&self) {
-        self.0.lock().unwrap().clear();
+        self.entries.lock().unwrap().clear();
     }
     pub fn note(&self, text: &'static str) {
         self.push(Level::Info, text.into());
@@ -175,6 +207,19 @@ mod tests {
         assert_eq!(entry.clock(true), "01:01:01");
         let local = entry.clock(false);
         assert_eq!((local.len(), &local[2..3], &local[3..]), (8, ":", "01:01"));
+    }
+    #[test]
+    fn entries_are_appended_to_the_session_file() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("session.log");
+        let log = ApiLog::default();
+        log.note("Before the file.");
+        log.save_to(std::fs::File::create(&path).unwrap());
+        log.clone().error("Missing game.");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("Retroloom "));
+        assert!(text.contains("Error     Missing game."));
+        assert!(!text.contains("Before the file."));
     }
     #[test]
     fn bounded_and_shared_until_cleared() {

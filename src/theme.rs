@@ -143,16 +143,57 @@ pub fn install(ctx: &Context) {
 
 pub fn rotated(ui: &Ui, center: Pos2, label: &str, font: FontId, color: Color32, angle: f32) {
     let galley = ui.painter().layout_no_wrap(label.into(), font, color);
-    let at = center - galley.size() * 0.5;
-    ui.painter().add(
-        epaint::TextShape::new(at, galley, color)
-            .with_angle_and_anchor(angle, Align2::CENTER_CENTER),
-    );
+    let pivot = ink_center(&galley);
+    // TextShape rotates around its top-left corner; place it so the pivot lands
+    // on `center` at every angle.
+    let at = center - emath::Rot2::from_angle(angle) * pivot.to_vec2();
+    ui.painter()
+        .add(epaint::TextShape::new(at, galley, color).with_angle(angle));
+}
+
+/// The middle of the first glyph's ink, relative to the galley. An icon glyph
+/// doesn't sit in the middle of its line height, so spinning around the text
+/// box's centre makes it wobble up and down.
+fn ink_center(galley: &Galley) -> Pos2 {
+    galley
+        .rows
+        .first()
+        .and_then(|placed| {
+            let glyph = placed.row.glyphs.first()?;
+            let min = placed.pos + glyph.pos.to_vec2() + glyph.uv_rect.offset;
+            Some(Rect::from_min_size(min, glyph.uv_rect.size).center())
+        })
+        .unwrap_or_else(|| galley.rect.center())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The refresh icon spins in place: its ink centre is the pivot, and it
+    /// isn't the text box's centre (which is what made it wobble).
+    #[test]
+    fn spinning_icons_turn_around_their_ink() {
+        let ctx = Context::default();
+        install(&ctx);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let galley = ui.painter().layout_no_wrap(
+                crate::icons::REFRESH_CW.into(),
+                symbol(19.),
+                Color32::WHITE,
+            );
+            let glyph = &galley.rows[0].row.glyphs[0];
+            assert!(glyph.uv_rect.size.y > 0., "the icon font is loaded");
+            let ink = ink_center(&galley);
+            let ink_rect = Rect::from_center_size(ink, glyph.uv_rect.size);
+            assert!(galley.rect.contains_rect(ink_rect.shrink(0.5)));
+            assert!(
+                (ink - galley.rect.center()).length() > 0.5,
+                "the old pivot was off-centre"
+            );
+        });
+        output.textures_delta.clear();
+    }
 
     /// Hover, press and focus must not change how much room a button or text field
     /// takes, or the rows around it move by a pixel.

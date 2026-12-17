@@ -28,6 +28,30 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · Backup and log folders, steady refresh icon
+
+Branch `feat/foundation`. The owner asked to move backups into Settings with a backup folder and an Open button, defaulting to Documents/Retroloom/Backup; to save logs automatically in Documents/Retroloom/Logs, changeable in Settings; and to choose how many backups and logs to keep ("for example last 3"). Also: the refresh icon "doesnt turn nicely on its axis".
+
+- `src/storage.rs` (new, lib): `Keep` (serde transparent; default 3, minimum 1), `default_folder(name)` (Documents via the new `dirs` crate, home/Documents as fallback), `prune(folder, prefix, suffix, keep)` (deletes only the oldest regular files with that prefix and suffix; never folders or links) and `folder_label(dir)` (the system folder's whole path as one file-safe name, keeping the last 100 characters).
+- `gamelist::commit` takes `&Backups { dir, keep }`. With a folder set, the old gamelist goes to `<dir>/<folder_label>/gamelist-<local time>.xml` (`_2`, `_3` on a clash). It is written and synced before the staged file replaces the gamelist; if the backup fails, the gamelist isn't changed. Then that folder is pruned, and a pruning failure is ignored. An empty `dir` keeps the old in-place `gamelist-*.bak` without pruning. Tests and library users get that by default, so test runs never touch Documents.
+- `Options` gains `backup_dir` (empty = app default) and `keep_backups`, and `Options::backups()`. `import_cover` takes `&Backups`. The app fills in `Desktop::backup_folder()` for scrapes and cover imports.
+- `ApiLog` now has a file sink: `save_to(file)` writes a header, then each entry as `YYYY-MM-DD HH:MM:SS ±HH:MM  Level  text`, flushed per line; write errors are ignored. At startup `Desktop::start_log_file` creates `retroloom-<local time>.log` in `log_folder()` and prunes `retroloom-*.log`. It runs again when the log folder changes. If the folder can't be written, the log stays in memory with an error entry.
+- Settings → Library & theme → **Backups and logs** (`storage_settings`, `folder_setting`, `keep_setting`): for each folder, its path, **Change…** (folder picker), **Open** (creates the folder, then `inspector::open_external`, now `pub(crate)`) and **Use default** once changed; then "Keep the last [n]". Changing the log count prunes immediately. New preferences: `log_dir`, `keep_logs`. The footer's Backups menu and `Desktop.backups` are gone.
+- Refresh icon: `theme::rotated` now rotates around the first glyph's ink centre (`ink_center`: row position + glyph position + `uv_rect.offset`, centre of `uv_rect.size`) using `TextShape::with_angle`, positioned so that pivot stays at the button centre. Before, it pivoted on the text box centre, and the glyph doesn't sit in the middle of its line height.
+- README, `docs/security.md` (log files on disk, custom folders in preferences) and DESIGN.md updated.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 88 tests. New tests:
+- `storage::tests::prune_keeps_the_newest_matching_files_only` and `labels_name_the_folder_and_stay_file_safe`
+- `api_log::tests::entries_are_appended_to_the_session_file`
+- `tests/merge.rs::backups_go_to_the_backup_folder_and_only_the_newest_are_kept` and `an_unwritable_backup_folder_leaves_the_gamelist_unchanged`
+- `theme::tests::spinning_icons_turn_around_their_ink`
+
+`~/Documents/Retroloom` doesn't exist after the test run. Nothing was checked in the running app (no display here). On Windows, "Open" uses Explorer with the quoted path, and `dirs` finds a Documents folder redirected to OneDrive; neither has been tried.
+
+---
+
 ## 2026-12-17 · Claude · API log header, local log times, account check at startup
 
 Branch `feat/foundation`. Owner requests, from a screenshot of the open log: no Close or Clear buttons; Copy log as an icon; the ">_ API log" toggle in the log's header instead of the footer, highlighted on hover; local time instead of UTC, or a setting. Then: "check connection on startup … turn red if no connection could be established if it has an account, if it has no account it should be gray."

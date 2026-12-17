@@ -492,11 +492,12 @@ impl Desktop {
     fn import(&mut self, rom: Rom, file: PathBuf) {
         let root = self.root.clone();
         let aliases = self.prefs.aliases.clone();
-        self.backups.clear();
+        let mut backups = self.prefs.options.backups();
+        backups.dir = self.backup_folder();
         self.start("Adding cover…", move |tx, ctl| {
             let bytes = artwork::read_file(&file, 16 << 20)?;
-            let backup =
-                engine::import_cover(&root, &rom, &bytes, &ctl).map_err(|e| e.to_string())?;
+            let backup = engine::import_cover(&root, &rom, &bytes, &backups, &ctl)
+                .map_err(|e| e.to_string())?;
             let _ = tx.send(Message::Update(Event::Saved(root.clone(), backup)));
             let (root, rows) = library(root, aliases, &ctl)?;
             let _ = tx.send(Message::Library(root, rows));
@@ -594,7 +595,7 @@ impl Desktop {
     }
 }
 
-fn open_external(path: &std::path::Path) -> Result<(), String> {
+pub(crate) fn open_external(path: &std::path::Path) -> Result<(), String> {
     let path = std::path::absolute(path).map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
     let command = "explorer.exe";

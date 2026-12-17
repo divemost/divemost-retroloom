@@ -659,11 +659,12 @@ fn import_local_cover_preserves_metadata_and_backs_up() {
     fs::write(dir.join("gamelist.xml"), old).unwrap();
     let game = &roms::scan(tmp.path()).unwrap()[0];
     let ctl = Control::default();
-    assert!(import_cover(tmp.path(), game, b"invalid", &ctl).is_err());
+    assert!(import_cover(tmp.path(), game, b"invalid", &Default::default(), &ctl).is_err());
     let backup = import_cover(
         tmp.path(),
         game,
         include_bytes!("../packaging/retroloom.png"),
+        &Default::default(),
         &ctl,
     )
     .unwrap()
@@ -907,11 +908,11 @@ fn failed_cover_import_removes_only_the_file_it_added() {
     let game = &roms::scan(tmp.path()).unwrap()[0];
     let png = include_bytes!("../packaging/retroloom.png");
     let ctl = Control::default();
-    assert!(import_cover(tmp.path(), game, png, &ctl).is_err());
+    assert!(import_cover(tmp.path(), game, png, &Default::default(), &ctl).is_err());
     assert_eq!(fs::read_dir(dir.join("images")).unwrap().count(), 0);
     // An identical file that was already there is reused, so it stays.
     fs::write(dir.join("images/test-thumb.png"), png).unwrap();
-    assert!(import_cover(tmp.path(), game, png, &ctl).is_err());
+    assert!(import_cover(tmp.path(), game, png, &Default::default(), &ctl).is_err());
     assert!(dir.join("images/test-thumb.png").is_file());
     assert_eq!(fs::read_to_string(dir.join("gamelist.xml")).unwrap(), xml);
 }

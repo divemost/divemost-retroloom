@@ -8,4 +8,5 @@ pub mod media;
 pub mod metadata;
 pub mod roms;
 pub mod screenscraper;
+pub mod storage;
 pub mod systems;
