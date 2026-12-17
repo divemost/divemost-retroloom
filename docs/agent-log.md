@@ -28,6 +28,22 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · API log header, local log times, account check at startup
+
+Branch `feat/foundation`. Owner requests, from a screenshot of the open log: no Close or Clear buttons; Copy log as an icon; the ">_ API log" toggle in the log's header instead of the footer, highlighted on hover; local time instead of UTC, or a setting. Then: "check connection on startup … turn red if no connection could be established if it has an account, if it has no account it should be gray."
+
+- `src/log_panel.rs`: the header's right side is now the toggle (`log_panel::toggle`, `frame_when_inactive(false)`, chevron down) and a copy button. The copy button paints Lucide's copy shape (`copy_icon`) and shows a check for 2 s after copying. The footer (`src/shell.rs`) shows the toggle (chevron up) only while the log is closed. Close and Clear are gone; `ApiLog::clear` stays for tests.
+- Adding Lucide's real `copy` glyph (U+E0A2 in 0.468.0) to `packaging/fonts/Lucide.ttf` wasn't possible: running fonttools from a downloaded wheel was blocked by the session's permission check. So the icon is drawn in code. Re-subsetting the font with U+E0A2 and switching to `icon()` is optional cleanup.
+- Log times: `api_log::Entry` stores `at: SystemTime`. `Entry::clock(utc)` formats it with `chrono` (new dependency: `default-features = false`, `clock` and `std`; it adds `iana-time-zone` to Cargo.lock). The new `Preferences.log_utc` (default false, so local time) is set under Settings → Library & theme → **API log times**. The header and copied text say "Local time" or "UTC".
+- Account check: `Desktop::check_account` runs `account_status` on its own thread at startup and after **Save to keyring**. It doesn't use the job slot, so the startup library scan isn't blocked. With no complete saved account (or a locked keyring) the result is `None`, shown as a gray dot. Otherwise it's `Some(authenticate ok)`, shown green or red. **Forget account** drops a check in flight. The dot's tooltips say which of these it is, including "Checking…". The check is one `ssuserInfos` request per launch and appears in the API log.
+- README (log section, setup step 3) and DESIGN.md (top bar, footer and log) updated.
+
+### Verification
+
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --all-targets` pass: 82 tests. New: `api_log::tests::times_show_in_utc_or_local_time`; `log_panel::tests::copy_includes_version_and_context_until_cleared` now covers both zones. Not seen in the running app (no display here).
+
+---
+
 ## 2026-12-17 · Claude · Retroloom artwork in the installer wizard
 
 Branch `feat/foundation`. The owner asked to "add the retroloom icon in the installer" and whether .exe or .msi is better.

@@ -53,6 +53,8 @@ struct Preferences {
     descending: bool,
     /// Libraries opened before, newest first. The first one opens at startup.
     recent: Vec<PathBuf>,
+    /// Show API log times in UTC instead of the computer's time zone.
+    log_utc: bool,
 }
 
 const RECENT_LIBRARIES: usize = 8;
@@ -142,7 +144,11 @@ struct Desktop {
     review: bool,
     repair: Option<Repair>,
     collapsed: bool,
+    /// Green when the last account check worked, red when a saved account
+    /// couldn't connect, gray when no account is saved (or not checked yet).
     connected: Option<bool>,
+    /// The background account check started at launch or after saving.
+    account_check: Option<mpsc::Receiver<Option<bool>>>,
     preview_request: Option<Vec<Rom>>,
     refreshing: Option<std::time::Instant>,
     player: Option<player::Player>,
@@ -268,6 +274,22 @@ fn tick_box(ui: &Ui, rect: Rect, state: Option<bool>) {
 
 fn plural(n: usize) -> &'static str {
     if n == 1 { "game" } else { "games" }
+}
+
+/// `None` without a complete saved account, otherwise whether ScreenScraper
+/// accepted it. A locked keyring counts as no account.
+fn account_status(log: retroloom::api_log::ApiLog) -> Option<bool> {
+    let credentials = Credentials::load().ok()?;
+    let client = Client::with_log(log).ok()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    match runtime.block_on(client.authenticate(&credentials)) {
+        Ok(()) => Some(true),
+        Err(retroloom::screenscraper::ApiError::MissingCredentials) => None,
+        Err(_) => Some(false),
+    }
 }
 
 fn saved_account(ctl: &Control) -> Result<(Credentials, Client), String> {
@@ -475,7 +497,32 @@ impl Desktop {
         }
     }
 
+    /// Checks the saved account in the background, without taking the job slot,
+    /// so it can run while the last library opens. Sends `None` when no
+    /// complete account is saved.
+    fn check_account(&mut self, ctx: &Context) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.account_check = Some(rx);
+        let log = self.activity.log.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = account_status(log);
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
     fn poll(&mut self, ctx: &Context) {
+        if let Some(rx) = &self.account_check {
+            match rx.try_recv() {
+                Ok(status) => {
+                    self.connected = status;
+                    self.account_check = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.account_check = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if self.art.poll(ctx) {
             self.counts = None;
             if self.scope != Scope::All {
@@ -622,6 +669,7 @@ impl Desktop {
                 Ok(Message::AccountSaved) => {
                     self.connected = None;
                     self.account = Credentials::default();
+                    self.check_account(ctx);
                 }
                 Ok(Message::Done(s)) => {
                     self.counts = None;
@@ -723,6 +771,7 @@ impl Desktop {
                     }
                     if ui.button("Forget account").clicked() {
                         self.connected = None;
+                        self.account_check = None;
                         self.start("Removing…", |_, _| {
                             Credentials::forget()
                                 .map(|_| "Account removed".into())
@@ -818,6 +867,11 @@ impl Desktop {
                     ui.ctx().set_theme(theme)
                 }
             }
+        });
+        ui.horizontal(|ui| {
+            ui.label("API log times");
+            ui.selectable_value(&mut self.prefs.log_utc, false, "Local time");
+            ui.selectable_value(&mut self.prefs.log_utc, true, "UTC");
         });
         ui.separator();
         ui.collapsing("Open Sans license", |ui| {
@@ -946,7 +1000,7 @@ impl eframe::App for Desktop {
             .filter(|&i| self.rows[i].ticked)
             .collect();
         self.chrome(ui, ready);
-        self.activity.show(ui);
+        self.activity.show(ui, self.prefs.log_utc);
         if !self.rows.is_empty() {
             let w = ui.available_width();
             self.sidebar(ui, w);
@@ -1095,6 +1149,7 @@ fn main() -> eframe::Result {
             ));
             cc.egui_ctx.set_theme(app.prefs.theme);
             theme::install(&cc.egui_ctx);
+            app.check_account(&cc.egui_ctx);
             if let Some(root) = std::env::args_os().nth(1) {
                 app.scan(root.into())
             } else if let Some(last) = app.prefs.recent.first().cloned() {

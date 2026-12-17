@@ -1,3 +1,4 @@
+use crate::{icons as ic, success_color, theme::*};
 use eframe::egui::*;
 use retroloom::api_log::{ApiLog, Entry, Level};
 use std::{fmt::Write, sync::Arc, time::Instant};
@@ -10,16 +11,21 @@ pub struct LogPanel {
     copied: Option<Instant>,
 }
 
-fn copy_text(entries: &[Arc<Entry>]) -> String {
+fn zone(utc: bool) -> &'static str {
+    if utc { "UTC" } else { "Local time" }
+}
+
+fn copy_text(entries: &[Arc<Entry>], utc: bool) -> String {
     let mut text = format!(
-        "Retroloom {} | ScreenScraper | UTC\n",
-        env!("CARGO_PKG_VERSION")
+        "Retroloom {} | ScreenScraper | {}\n",
+        env!("CARGO_PKG_VERSION"),
+        zone(utc)
     );
     for entry in entries {
         let _ = writeln!(
             text,
             "{}  {:8}  {}",
-            entry.time,
+            entry.clock(utc),
             entry.level.label(),
             entry.text
         );
@@ -27,8 +33,59 @@ fn copy_text(entries: &[Arc<Entry>]) -> String {
     text
 }
 
+/// Lucide's "copy" icon (two overlapping rounded squares), drawn because the
+/// bundled icon font subset doesn't include it.
+fn copy_icon(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    let k = size / 24.;
+    let at = |x: f32, y: f32| center + vec2(x - 12., y - 12.) * k;
+    let stroke = Stroke::new((2. * k).max(1.), color);
+    ui.painter().rect_stroke(
+        Rect::from_min_max(at(8., 8.), at(22., 22.)),
+        2. * k,
+        stroke,
+        StrokeKind::Middle,
+    );
+    let back = [
+        (4., 16.),
+        (2.6, 15.4),
+        (2., 14.),
+        (2., 4.),
+        (2.6, 2.6),
+        (4., 2.),
+        (14., 2.),
+        (15.4, 2.6),
+        (16., 4.),
+    ];
+    ui.painter().add(Shape::line(
+        back.iter().map(|&(x, y)| at(x, y)).collect(),
+        stroke,
+    ));
+}
+
+/// The API log toggle: no frame until hovered, in the footer while the log is
+/// closed and in the log's header while it is open.
+pub fn toggle(ui: &mut Ui, open: bool) -> bool {
+    let arrow = if open {
+        ic::CHEVRON_DOWN
+    } else {
+        ic::CHEVRON_UP
+    };
+    ui.add(
+        Button::new((icon(ic::TERMINAL), "API log", icon(arrow)))
+            .frame_when_inactive(false)
+            .min_size(vec2(0., 32.)),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
+    .on_hover_text(if open {
+        "Hide the API log"
+    } else {
+        "Show the API log"
+    })
+    .clicked()
+}
+
 impl LogPanel {
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, utc: bool) {
         let max_height = (ui.available_height() - 230.).max(146.);
         let mut open = self.open;
         // Slides up from the footer when opened and back down when closed.
@@ -42,24 +99,39 @@ impl LogPanel {
                 let mut entries = self.log.snapshot();
                 ui.horizontal(|ui| {
                     ui.heading("API log");
-                    ui.weak("ScreenScraper  ·  UTC");
+                    ui.weak(format!("ScreenScraper  ·  {}", zone(utc)));
                     ui.add_space(10.);
                     ui.selectable_value(&mut self.issues_only, false, "All activity");
                     ui.selectable_value(&mut self.issues_only, true, "Warnings & errors");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Close").clicked() {
+                        if toggle(ui, true) {
                             self.open = false;
                         }
-                        if ui.add_enabled(!entries.is_empty(), Button::new("Clear")).clicked() {
-                            self.log.clear();
-                            entries.clear();
-                            self.copied = None;
-                        }
                         let copied = self.copied.is_some_and(|t| t.elapsed().as_secs() < 2);
-                        if ui.add_enabled(!entries.is_empty(), Button::new(if copied { "Copied" } else { "Copy log" }))
-                            .on_hover_text("Copy all retained entries, including filtered rows. No URLs, filenames or account details.")
-                            .clicked() {
-                            ui.ctx().copy_text(copy_text(&entries));
+                        let enabled = !entries.is_empty();
+                        let copy = ui
+                            .add_enabled(enabled, Button::new("").frame_when_inactive(false).min_size(vec2(32., 32.)))
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(if copied {
+                                "Copied"
+                            } else {
+                                "Copy log: all retained entries, including filtered rows. No URLs, filenames or account details."
+                            });
+                        copy.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Copy log"));
+                        let color = if !enabled {
+                            ui.visuals().weak_text_color()
+                        } else if copied {
+                            success_color(ui.visuals())
+                        } else {
+                            ui.visuals().text_color()
+                        };
+                        if copied {
+                            glyph(ui, copy.rect, ic::CHECK, 17., color);
+                        } else {
+                            copy_icon(ui, copy.rect.center(), 17., color);
+                        }
+                        if copy.clicked() {
+                            ui.ctx().copy_text(copy_text(&entries, utc));
                             self.copied = Some(Instant::now());
                             ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
                         }
@@ -89,7 +161,7 @@ impl LogPanel {
                                 Level::Info => ui.visuals().weak_text_color(),
                             };
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(&entry.time).monospace().weak());
+                                ui.label(RichText::new(entry.clock(utc)).monospace().weak());
                                 ui.add_sized([85., 22.], Label::new(RichText::new(entry.level.label()).color(color)).halign(Align::Min));
                                 ui.add(Label::new(&entry.text).truncate()).on_hover_text(&entry.text);
                             });
@@ -109,10 +181,11 @@ mod tests {
         let log = ApiLog::default();
         log.note("Starting preview.");
         log.error("Missing game.");
-        let text = copy_text(&log.snapshot());
-        assert!(text.contains(env!("CARGO_PKG_VERSION")));
+        let text = copy_text(&log.snapshot(), false);
+        assert!(text.contains(env!("CARGO_PKG_VERSION")) && text.contains("Local time"));
         assert!(text.contains("Starting preview.") && text.contains("Missing game."));
+        assert!(copy_text(&log.snapshot(), true).contains("| UTC"));
         log.clear();
-        assert_eq!(copy_text(&log.snapshot()).lines().count(), 1);
+        assert_eq!(copy_text(&log.snapshot(), true).lines().count(), 1);
     }
 }

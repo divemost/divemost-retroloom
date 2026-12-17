@@ -284,15 +284,18 @@ impl Desktop {
                         }
                         let (dot, resp) = ui.allocate_exact_size(vec2(10., 14.), Sense::hover());
                         let (color, tip) = match self.connected {
-                            Some(true) => {
-                                (success_color(ui.visuals()), "Last account check succeeded")
-                            }
-                            Some(false) => {
-                                (ui.visuals().error_fg_color, "Last account check failed")
-                            }
+                            Some(true) => (success_color(ui.visuals()), "Connected to ScreenScraper"),
+                            Some(false) => (
+                                ui.visuals().error_fg_color,
+                                "Couldn't connect to ScreenScraper. Check your internet connection, or your account in Settings.",
+                            ),
+                            None if self.account_check.is_some() => (
+                                ui.visuals().weak_text_color(),
+                                "Checking the ScreenScraper connection…",
+                            ),
                             None => (
                                 ui.visuals().weak_text_color(),
-                                "Account not checked this session",
+                                "No ScreenScraper account saved. Add one in Settings.",
                             ),
                         };
                         ui.painter().circle_filled(dot.center(), 4.5, color);
@@ -359,19 +362,9 @@ impl Desktop {
                     )
                     .on_hover_text(&self.info);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let arrow = if self.activity.open {
-                            ic::CHEVRON_DOWN
-                        } else {
-                            ic::CHEVRON_UP
-                        };
-                        if ui
-                            .add(
-                                Button::new((icon(ic::TERMINAL), "API log", icon(arrow)))
-                                    .frame(false),
-                            )
-                            .clicked()
-                        {
-                            self.activity.open = !self.activity.open;
+                        // While the log is open, its toggle sits in the log's header.
+                        if !self.activity.open && log_panel::toggle(ui, false) {
+                            self.activity.open = true;
                         }
                         if !self.backups.is_empty() {
                             ui.menu_button("Backups", |ui| {

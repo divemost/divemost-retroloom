@@ -3,7 +3,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime},
 };
 
 pub const CAPACITY: usize = 500;
@@ -34,9 +34,23 @@ impl Level {
 
 #[derive(Clone)]
 pub struct Entry {
-    pub time: String,
+    pub at: SystemTime,
     pub level: Level,
     pub text: String,
+}
+
+impl Entry {
+    /// The entry's time of day, in the computer's time zone or in UTC.
+    pub fn clock(&self, utc: bool) -> String {
+        let at = chrono::DateTime::<chrono::Utc>::from(self.at);
+        if utc {
+            at.format("%H:%M:%S").to_string()
+        } else {
+            at.with_timezone(&chrono::Local)
+                .format("%H:%M:%S")
+                .to_string()
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -44,16 +58,12 @@ pub struct ApiLog(Arc<Mutex<VecDeque<Arc<Entry>>>>);
 
 impl ApiLog {
     fn push(&self, level: Level, text: String) {
-        let t = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let time = format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60);
+        let at = SystemTime::now();
         let mut entries = self.0.lock().unwrap();
         if entries.len() == CAPACITY {
             entries.pop_front();
         }
-        entries.push_back(Arc::new(Entry { time, level, text }));
+        entries.push_back(Arc::new(Entry { at, level, text }));
     }
 
     pub fn snapshot(&self) -> Vec<Arc<Entry>> {
@@ -155,6 +165,17 @@ impl ApiLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn times_show_in_utc_or_local_time() {
+        let entry = Entry {
+            at: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3661),
+            level: Level::Info,
+            text: String::new(),
+        };
+        assert_eq!(entry.clock(true), "01:01:01");
+        let local = entry.clock(false);
+        assert_eq!((local.len(), &local[2..3], &local[3..]), (8, ":", "01:01"));
+    }
     #[test]
     fn bounded_and_shared_until_cleared() {
         let log = ApiLog::default();
