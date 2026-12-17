@@ -135,21 +135,20 @@ impl Desktop {
             ui.painter()
                 .with_clip_rect(ui.ctx().content_rect())
                 .rect_filled(handle, 2., ui.visuals().weak_text_color());
-            ui.horizontal(|ui| {
-                ui.label(title("Game details", if w > 1260. { 23. } else { 19. }));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            Button::new(("Hide", icon(ic::CHEVRON_RIGHT)))
-                                .frame_when_inactive(false),
-                        )
-                        .on_hover_text("Hide game details")
-                        .clicked()
-                    {
-                        flip = true;
-                    }
-                });
-            });
+            let header = ui
+                .horizontal(|ui| {
+                    ui.label(title("Game details", if w > 1260. { 23. } else { 19. }));
+                })
+                .response
+                .rect;
+            // The same panel icon as the library's, mirrored, over the header row.
+            let hide = Rect::from_center_size(
+                pos2(ui.max_rect().right() - 18., header.center().y),
+                vec2(36., 36.),
+            );
+            if panel_toggle_at(ui, hide, false, false, "Hide game details") {
+                flip = true;
+            }
             let Some(i) = self.selected else {
                 ui.weak("Select a game to see its details.");
                 return;

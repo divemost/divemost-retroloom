@@ -30,6 +30,21 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-17 · Claude · Panel icon replaces the details Hide button
+
+Branch `feat/foundation`. The owner asked for the same icon on the right as on the left; the "Hide >" text button in the Game details header looked out of place.
+
+- **Change** (`src/inspector.rs`):
+  - The header's `Button::new(("Hide", chevron))` is replaced by `panel_toggle_at(…, left = false, opens = false, "Hide game details")`, placed over the header row's right edge like the library's, so the header height doesn't change.
+  - Its tooltip and accessible label stay "Hide game details".
+  - `CHEVRON_RIGHT` is no longer used and was removed.
+- **Docs:** DESIGN.md updated.
+- **Verification:** a temporary offscreen render of both headers, not committed.
+- **Checks:** `cargo fmt --check` OK; `cargo clippy --locked --all-targets -- -D warnings` OK; `cargo test --locked --all-targets` 92 passed.
+- **Committed locally:** not pushed.
+
+---
+
 ## 2026-12-17 · Claude · System badges
 
 Branch `feat/foundation`. The owner wanted an icon for every system so the collapsed left rail is clear. They were shown two mockups, rendered with resvg in a scratch project outside the repo: device shapes and short-name badges. They chose badges.
