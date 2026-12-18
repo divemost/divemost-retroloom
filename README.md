@@ -2,7 +2,7 @@
 
 **Scrape your retro handheld's game library from your computer.** Retroloom reads the ROM folders of a KNULLI card (or a copy of one), looks every game up on [ScreenScraper](https://www.screenscraper.fr), and writes names, descriptions, covers, screenshots and videos into each system's `gamelist.xml`. Everything lands next to the games, so the handheld shows it offline.
 
-Version 0.1.0-beta.1 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
+Version 0.1.0-beta.2 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
 
 > **Early version.** It works on real libraries, but try it on a copy of your card first. Device compatibility and some ScreenScraper details are still being verified (see [Status](#status)).
 

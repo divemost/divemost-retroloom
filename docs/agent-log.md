@@ -33,6 +33,25 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Prepare 0.1.0-beta.2 as a draft release
+
+The owner asked to "Prepare 0.1.0-beta.2 as a draft release (don't publish)".
+
+- **Who did what:**
+  - The DVM Release Manager profile (OpenCode, glm-5.3-flash, used as configured) made the version bump and wrote the release notes.
+  - The lead reviewed the diff, tightened one sentence in the notes, reran the checks, committed, pushed and ran **Draft release**.
+- **Files:**
+  - `Cargo.toml` and the root package line in `Cargo.lock` (no dependency changes).
+  - `packaging/retroloom.iss`: AppVersion and OutputBaseFilename set to 0.1.0-beta.2; VersionInfoVersion 0.1.0.102.
+  - The README version line.
+  - New `docs/release-notes/0.1.0-beta.2.md`, covering the update check, the resizable library panel and the issue forms. It notes that beta 1 users must download beta 2 by hand, because beta 1 has no update check.
+- **Checks:**
+  - `cargo fmt --check` OK.
+  - `cargo clippy --offline --locked --all-targets -- -D warnings` OK.
+  - `cargo test --offline --locked --all-targets`: 102 passed (`installer_version_matches_cargo` included).
+  - actionlint OK.
+- **Not published:** the draft `v0.1.0-beta.2` is a pre-release draft, so no tag exists until it is published. Codex's uncommitted log entries were left out of this commit.
+
 ## 2026-12-18 · Claude · Slint trial planned, then dropped
 
 The owner asked whether moving the front end to Slint was worth considering, then asked for a trial plan through Paseo's agents.
