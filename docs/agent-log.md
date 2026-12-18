@@ -23,13 +23,30 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
 8. **Desktop verification.** Check the Windows title bar, high DPI (including Segoe UI text from "Segoe UI on Windows" on 1080p and 1440p), keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
-10. **Release checklist.** See docs/checklist.md for outstanding device and Windows checks.
+10. **Release checklist.** 0.1.0-beta.1 is published as a pre-release (see "Publish 0.1.0-beta.1"). See docs/checklist.md for outstanding device and Windows checks before a non-beta release.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
 16. **Linux and macOS builds.** Packaged by `unix.yml` (see "Linux and macOS builds"). They still need a person to try them on a real Mac and a Linux desktop: the window, fonts, the file chooser, the keyring, video playback and the macOS Gatekeeper flow. The macOS app isn't notarized; notarization needs an Apple Developer ID.
 17. **Unmaintained dependencies.** chrono was replaced by jiff ("Replace chrono with jiff"). `cargo audit` still warns about zvariant, zvariant_derive and zbus_names. Version 5 comes through eframe → accesskit (Linux screen readers) and goes away when egui moves to zbus 6. Version 4 is only in the lockfile (keyring's optional secret-service backend) and is never built. There are no vulnerabilities.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
+
+---
+
+## 2026-12-18 · Claude · Publish 0.1.0-beta.1 as a pre-release
+
+The owner asked to push `feat/foundation` and `main` (both now at `fab2f8c`, "Replace chrono with jiff") and rerun **Draft release**, and then said: "Just publish them as pre releases."
+
+- **Runs:**
+  - Draft release 50176958357 (from `c802aa6`, still using chrono) passed.
+  - Rerun 50181031798 on `main` (from `fab2f8c`) passed all jobs: windows/package, unix/linux, both macos-build jobs, unix/macos and draft.
+  - The draft's four files were replaced by the `fab2f8c` builds: Setup.exe, the universal dmg, the Linux tar.gz and SHA256SUMS.txt.
+- **Published** with `gh release edit v0.1.0-beta.1 --draft=false --prerelease --latest=false`.
+  - Result: the release is a published pre-release, not marked as latest.
+  - GitHub created the tag `v0.1.0-beta.1` at `fab2f8c`.
+  - The tag push also starts the Windows and Unix workflows on the tag. They only upload artifacts and don't touch the release.
+- **Not checked by a person yet:** the published files on real Windows, macOS and Linux machines (Open items 8, 10 and 16).
+- **Checks:** no code changed since `fab2f8c` (fmt, clippy and 95 tests passed there; see the entry below).
 
 ---
 
