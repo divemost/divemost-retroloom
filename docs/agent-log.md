@@ -33,6 +33,22 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Slint trial planned, then dropped
+
+The owner asked whether moving the front end to Slint was worth considering, then asked for a trial plan through Paseo's agents.
+
+- **Who planned it:** the DVM Software Architect profile (Claude Opus, plan mode), with the lead orchestrating.
+  - Two OpenCode engineer profiles that had first been put in plan mode were stopped. The owner wants each role used as configured: architect = Claude, engineers = OpenCode.
+  - Third-party web search requests from OpenCode were declined.
+- **The plan:** a throwaway `trial/` workspace on its own branch. A matched egui shell and a Slint 1.19.1 shell of the sidebar and list, compared blind on text sharpness, plus size, start time, CPU and scrolling. About 26 agent hours.
+- **Deciding finding** (checked by the lead in the local registry): Slint 1.19.1 draws grayscale text too.
+  - The Skia renderer only enables subpixel positioning (`i-slint-renderer-skia-1.19.1/itemrenderer.rs:1277`; no edging or pixel-geometry settings).
+  - The software renderer rasterises with `swash::zeno::Format::Alpha` (`i-slint-renderer-software-1.19.1/fonts/vectorfont.rs:296`).
+  - femtovg wasn't available locally to check.
+  - So Slint wouldn't bring the ClearType-style text that motivated the idea.
+- **Decision:** the owner said "lets not waste tokens on it then". Retroloom stays on egui/eframe; no trial was built and nothing in the repo changed apart from this entry. If soft text comes up again, look at egui-side options (font size, hinting, Segoe UI sizes) before any toolkit change.
+- **Checks:** none needed; documentation only.
+
 ## 2026-12-18 · Claude · Resizable library panel
 
 The owner asked: "make the left panel adjustable is width. Now its a locked size, i want it to be able to adjust like the right panel."
