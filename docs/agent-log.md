@@ -33,6 +33,29 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Publish 0.1.0-beta.2 as a pre-release
+
+The owner asked to "Publish v0.1.0-beta.2 as a pre-release".
+
+- **What the release contains:** the draft was last rebuilt by Draft release run 50296068641 from `3c07281`. Beyond the original beta 2 prep (`eab7a4b`), it includes:
+  - the installer warm-up (`5a2987a`);
+  - dragging the rails open (`846843c`);
+  - the tiny-window heal (`ff29507`);
+  - matching release-note lines.
+- **Owner's Windows checks:**
+  - The warm-up cut the first launch from 5291 ms (5095 ms before Retroloom's code) to 176 ms (36 ms).
+  - That test also surfaced the tiny-window bug, fixed in `ff29507`.
+- **Published** with `gh release edit v0.1.0-beta.2 --draft=false --prerelease --latest=false`.
+  - GitHub created the tag `v0.1.0-beta.2` at `3c07281`.
+  - Files: Setup.exe, the universal dmg, the Linux tar.gz and SHA256SUMS.txt.
+- **Live update check** (temporary test, removed afterwards):
+  - 0.1.0-beta.2 → none.
+  - 0.1.0-beta.1 → `v0.1.0-beta.2`.
+  - 0.1.0 → none, because final releases aren't offered betas.
+  - Beta 1 has no update check itself, so its users must download beta 2 by hand; the release notes say so.
+- **Checks:** no code changed since `ff29507` (fmt, clippy and 111 tests passed there).
+- **Not yet checked on Windows:** the window fix and the rail dragging (Open item 8).
+
 ## 2026-12-18 · Claude · Heal a window restored too small
 
 The owner saw beta 2 open as a tiny window in the top-left corner (logo and title only, about 170×45 px), which was hard to enlarge.
