@@ -33,6 +33,29 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Resizable library panel
+
+The owner asked: "make the left panel adjustable is width. Now its a locked size, i want it to be able to adjust like the right panel."
+
+- **Change** (`src/shell.rs::sidebar`):
+  - `library_navigation` now uses `default_size` (the old 16.8 % of the window, 174–282 pt) with `size_range(174..=max)` and `resizable(true)`, instead of `exact_size`.
+  - `max` is the available width minus 700, clamped to 174–440, so the list and the details keep room.
+  - egui stores the width in its memory, which eframe persists.
+  - The same 4 × 40 pt grip as the details panel is painted on the panel's right edge.
+- **Drag-to-collapse:** egui's `show_switched` folds a panel into its rail when its edge is dragged past the rail. The details panel already did this; the library panel now does too, and `nav_collapsed` follows.
+- **Test:** `tests::the_library_panel_resizes_by_dragging_its_edge` drags the edge headlessly through egui input events.
+  - It starts at about 270 pt (1600 pt window).
+  - Dragging 100 pt wider moves the edge 100 pt.
+  - A drag past the limits stops at 440 pt and then at 174 pt.
+  - Dragging past the rail folds the panel to 46 pt.
+- **Docs:** DESIGN.md (left panel) and the README's "Using the library" (a "Side panels" bullet).
+- **Checks:**
+  - `cargo fmt --check` OK.
+  - `cargo clippy --offline --locked --all-targets -- -D warnings` OK.
+  - `cargo test --offline --locked --all-targets`: 102 passed.
+- **Not verified on screen:** Xvfb starts in this sandbox, but clients can't connect to its display. The grip's position and the resize cursor need a look in a real build (Open item 8).
+- Codex's uncommitted log entries from the same day were left as they were and are not part of this commit.
+
 ## 2026-12-18 · Claude · Update check and issue templates
 
 The owner picked these from a list of suggestions: "Start with the update check and the issue templates".

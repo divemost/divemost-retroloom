@@ -499,8 +499,11 @@ impl Desktop {
     /// The library navigation. Hiding it slides it into a rail that keeps the
     /// scope and system icons, each named in its tooltip.
     pub fn sidebar(&mut self, ui: &mut Ui, w: f32) {
-        // Whole points, so the panel edge stays on the pixel grid.
+        // Whole points, so the panel edge starts on the pixel grid.
         let width = (w * 0.168).clamp(174., 282.).round();
+        // Dragging the edge resizes it like the details panel; egui remembers
+        // the width. The list and the details keep room beside it.
+        let max_width = (ui.available_width() - 700.).clamp(174., 440.);
         let fill = ui.visuals().panel_fill;
         let rail = Panel::left("library_rail")
             .exact_size(46.)
@@ -511,8 +514,9 @@ impl Desktop {
                     .inner_margin(Margin::symmetric(5, 14)),
             );
         let full = Panel::left("library_navigation")
-            .exact_size(width)
-            .resizable(false)
+            .default_size(width)
+            .size_range(174. ..=max_width)
+            .resizable(true)
             .frame(
                 Frame::new()
                     .fill(fill)
@@ -578,6 +582,14 @@ impl Desktop {
                     });
                 return;
             }
+            // The same grip as the details panel's, on the edge it is dragged by.
+            let handle = Rect::from_center_size(
+                pos2(ui.max_rect().right() + 8., ui.max_rect().center().y),
+                vec2(4., 40.),
+            );
+            ui.painter()
+                .with_clip_rect(ui.ctx().content_rect())
+                .rect_filled(handle, 2., ui.visuals().weak_text_color());
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {

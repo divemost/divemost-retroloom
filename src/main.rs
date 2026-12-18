@@ -1593,6 +1593,69 @@ mod tests {
     }
 
     #[test]
+    fn the_library_panel_resizes_by_dragging_its_edge() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let mut app = Desktop {
+            systems: vec![("gba".into(), 5), ("nes".into(), 5)],
+            ..Default::default()
+        };
+        let mut t = 0.;
+        let mut frame = |app: &mut Desktop, events: Vec<eframe::egui::Event>| {
+            t += 1. / 60.;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut edge = 0.;
+            let mut output = ctx.run_ui(input, |ui| {
+                app.sidebar(ui, 1600.);
+                app.inspector(ui, 1600., true);
+                edge = ui.available_rect_before_wrap().left();
+            });
+            output.textures_delta.clear();
+            edge
+        };
+        let button = |pos, pressed| eframe::egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let start = (0..5).map(|_| frame(&mut app, vec![])).last().unwrap();
+        let mut drag = |app: &mut Desktop, from: f32, to: f32| {
+            let (a, b) = (pos2(from, 450.), pos2(to, 450.));
+            frame(app, vec![eframe::egui::Event::PointerMoved(a)]);
+            frame(app, vec![button(a, true)]);
+            for step in 1..=10 {
+                let p = a.lerp(b, step as f32 / 10.);
+                frame(app, vec![eframe::egui::Event::PointerMoved(p)]);
+            }
+            frame(app, vec![button(b, false)]);
+            (0..3).map(|_| frame(app, vec![])).last().unwrap()
+        };
+        // 16.8 % of 1600 points, within 174–282, as before.
+        assert!((268.0..=272.).contains(&start), "{start}");
+        let wider = drag(&mut app, start - 1., start + 99.);
+        assert!((wider - start - 100.).abs() <= 2., "{start} → {wider}");
+        // At most 440 points, and never narrower than 174.
+        let widest = drag(&mut app, wider - 1., 1200.);
+        assert!((438.0..=442.).contains(&widest), "{widest}");
+        let narrowest = drag(&mut app, widest - 1., 100.);
+        assert!((172.0..=176.).contains(&narrowest), "{narrowest}");
+        assert!(!app.nav_collapsed);
+        // Dragging on past the rail folds the panel into it, as on the details side.
+        drag(&mut app, narrowest - 1., 20.);
+        let folded = (0..30).map(|_| frame(&mut app, vec![])).last().unwrap();
+        assert!(
+            app.nav_collapsed && (45.0..=46.).contains(&folded),
+            "{folded}"
+        );
+    }
+
+    #[test]
     fn side_panels_slide_to_a_rail_and_back() {
         let ctx = Context::default();
         theme::install(&ctx);

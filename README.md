@@ -93,6 +93,7 @@ Retroloom reopens your last library at startup. The library button at the top li
 
 ![The game list with Starbound Vale selected and its cover in the game details panel](docs/screenshots/library.png)
 
+- **Side panels:** drag the edge of the library panel (left) or the game details panel (right) to make it wider or narrower; the panel icon at the top folds it into a slim rail, and so does dragging it nearly shut.
 - **List or gallery:** switch with the buttons beside **Filter**. Search matches the filename, title, developer, publisher and genre.
 - **Sort and filter:** **Filter** sorts by any column and narrows the list to one genre, publisher, developer, year, rating or player count. Click a column header to sort, and click again to reverse.
 - **Pick games:** click a tick box or Ctrl-click a row to tick it, Shift-click to tick a range, Ctrl+A to tick everything shown, Esc to clear. Only ticked games that are visible are scraped.
