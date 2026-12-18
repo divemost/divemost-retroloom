@@ -96,9 +96,11 @@ fn metadata(ui: &mut Ui, row: &Row) {
 impl Desktop {
     pub fn inspector(&mut self, ui: &mut Ui, w: f32, ready: bool) {
         let fill = ui.visuals().panel_fill;
+        // A resizable rail can be dragged open by its edge: egui's
+        // drag-to-expand grows past the exact 46 and switches back.
         let rail = Panel::right("details_rail")
             .exact_size(46.)
-            .resizable(false)
+            .resizable(true)
             .frame(
                 Frame::new()
                     .fill(fill)

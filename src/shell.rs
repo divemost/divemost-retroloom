@@ -505,9 +505,11 @@ impl Desktop {
         // the width. The list and the details keep room beside it.
         let max_width = (ui.available_width() - 700.).clamp(174., 440.);
         let fill = ui.visuals().panel_fill;
+        // A resizable rail can be dragged open by its edge: egui's
+        // drag-to-expand grows past the exact 46 and switches back.
         let rail = Panel::left("library_rail")
             .exact_size(46.)
-            .resizable(false)
+            .resizable(true)
             .frame(
                 Frame::new()
                     .fill(fill)

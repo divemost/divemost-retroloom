@@ -1684,6 +1684,138 @@ mod tests {
         );
     }
 
+    /// A folded library panel reopens by dragging its rail's edge outward,
+    /// sliding back to the width it had. A drag that stays inside the rail
+    /// leaves it folded.
+    #[test]
+    fn the_library_rail_drags_open_to_its_remembered_width() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let mut app = Desktop {
+            systems: vec![("gba".into(), 5), ("nes".into(), 5)],
+            ..Default::default()
+        };
+        let mut t = 0.;
+        let mut frame = |app: &mut Desktop, events: Vec<eframe::egui::Event>| {
+            t += 1. / 60.;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut edge = 0.;
+            let mut output = ctx.run_ui(input, |ui| {
+                app.sidebar(ui, 1600.);
+                app.inspector(ui, 1600., true);
+                edge = ui.available_rect_before_wrap().left();
+            });
+            output.textures_delta.clear();
+            edge
+        };
+        let button = |pos, pressed| eframe::egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // The open width the panel must return to.
+        let open = (0..5).map(|_| frame(&mut app, vec![])).last().unwrap();
+        assert!((268.0..=272.).contains(&open), "{open}");
+        app.nav_collapsed = true;
+        let rail = (0..30).map(|_| frame(&mut app, vec![])).last().unwrap();
+        assert!((45.0..=46.).contains(&rail), "{rail}");
+        // The gesture, then the frames for the slide to finish.
+        let mut drag = |app: &mut Desktop, from: f32, to: f32| {
+            let (a, b) = (pos2(from, 450.), pos2(to, 450.));
+            frame(app, vec![eframe::egui::Event::PointerMoved(a)]);
+            frame(app, vec![button(a, true)]);
+            for step in 1..=10 {
+                let p = a.lerp(b, step as f32 / 10.);
+                frame(app, vec![eframe::egui::Event::PointerMoved(p)]);
+            }
+            frame(app, vec![button(b, false)]);
+            (0..30).map(|_| frame(app, vec![])).last().unwrap()
+        };
+        // A drag that stays inside the 46-point rail leaves it folded.
+        let still_rail = drag(&mut app, 46., 40.);
+        assert!(
+            app.nav_collapsed && (45.0..=46.).contains(&still_rail),
+            "{still_rail}"
+        );
+        // Dragging the rail's edge outward reopens the panel, and it slides
+        // back to the width it had.
+        let reopened = drag(&mut app, 46., 300.);
+        assert!(
+            !app.nav_collapsed && (reopened - open).abs() <= 2.,
+            "{open} → {reopened}"
+        );
+    }
+
+    /// The folded details panel reopens the same way, from its rail's edge.
+    #[test]
+    fn the_details_rail_drags_open_to_its_remembered_width() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let mut app = Desktop::default();
+        let mut t = 0.;
+        let mut frame = |app: &mut Desktop, events: Vec<eframe::egui::Event>| {
+            t += 1. / 60.;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut edge = 0.;
+            let mut output = ctx.run_ui(input, |ui| {
+                app.sidebar(ui, 1600.);
+                app.inspector(ui, 1600., true);
+                edge = 1600. - ui.available_rect_before_wrap().right();
+            });
+            output.textures_delta.clear();
+            edge
+        };
+        let button = |pos, pressed| eframe::egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // The open width the panel must return to.
+        let open = (0..5).map(|_| frame(&mut app, vec![])).last().unwrap();
+        assert!((428.0..=432.).contains(&open), "{open}");
+        app.collapsed = true;
+        let rail = (0..30).map(|_| frame(&mut app, vec![])).last().unwrap();
+        assert!((45.0..=46.).contains(&rail), "{rail}");
+        // The rail's left edge sits at 1600 - 46; the gesture drags it
+        // outward, then the frames let the slide finish.
+        let mut drag = |app: &mut Desktop, from: f32, to: f32| {
+            let (a, b) = (pos2(from, 450.), pos2(to, 450.));
+            frame(app, vec![eframe::egui::Event::PointerMoved(a)]);
+            frame(app, vec![button(a, true)]);
+            for step in 1..=10 {
+                let p = a.lerp(b, step as f32 / 10.);
+                frame(app, vec![eframe::egui::Event::PointerMoved(p)]);
+            }
+            frame(app, vec![button(b, false)]);
+            (0..30).map(|_| frame(app, vec![])).last().unwrap()
+        };
+        // A drag that stays inside the rail leaves it folded.
+        let still_rail = drag(&mut app, 1554., 1560.);
+        assert!(
+            app.collapsed && (45.0..=46.).contains(&still_rail),
+            "{still_rail}"
+        );
+        // Dragging the rail's edge outward reopens the panel, and it slides
+        // back to the width it had.
+        let reopened = drag(&mut app, 1554., 1300.);
+        assert!(
+            !app.collapsed && (reopened - open).abs() <= 2.,
+            "{open} → {reopened}"
+        );
+    }
+
     #[test]
     fn side_panels_slide_to_a_rail_and_back() {
         let ctx = Context::default();

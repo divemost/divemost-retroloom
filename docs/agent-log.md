@@ -33,6 +33,29 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Drag the side rails open
+
+The owner asked: "the sliding of the sidebars can close them, but i would like to also be able to open them in the same way."
+
+- **Who did what:**
+  - The DVM Implementation Engineer (OpenCode, glm-5.3, profile as configured) made the change.
+  - The lead reviewed it, reworded the README bullet and reran the checks.
+- **Code:**
+  - `library_rail` (`src/shell.rs`) and `details_rail` (`src/inspector.rs`) are now `resizable(true)`; both keep `exact_size(46.)`.
+  - egui 0.38's `show_switched` turns that into drag-to-expand: dragging the rail's edge outward past 46 pt opens the panel at its remembered width, and double-clicking the edge toggles it.
+  - The rails' look is unchanged and they have no grips.
+- **Tests:** `tests::the_library_rail_drags_open_to_its_remembered_width` and `tests::the_details_rail_drags_open_to_its_remembered_width`.
+  - Each folds the panel, checks that a small inward drag leaves it folded at 46 pt, then drags it open.
+  - Each expects the collapsed flag cleared and the open width back within 2 pt.
+  - The engineer also checked the resize cursor headlessly (ResizeEast and ResizeWest) with a temporary assertion.
+- **Docs:** DESIGN.md (left-panel bullet) and the README's "Side panels" bullet.
+- **Checks:**
+  - `cargo fmt --check` OK.
+  - `cargo clippy --offline --locked --all-targets -- -D warnings` OK.
+  - `cargo test --offline --locked --all-targets`: 106 passed.
+- **Not verified on screen:** there's no display here (Open item 8).
+- Codex's uncommitted log entries were left out of this commit.
+
 ## 2026-12-18 · Claude · Installer warm-up for the first launch
 
 The owner measured beta 2 on Windows. First launch after installing: "Window ready 5291 ms after the process started (5095 ms before Retroloom's code ran)". Second launch: 195 ms (43 ms before). The delay is Windows Defender's first-run check of the new, unsigned executable, which happens before `main`. The owner asked: "Add the installer warm-up: a --warm-up flag run hidden at the end of setup, done by the Implementation Engineer".
