@@ -403,6 +403,28 @@ impl Desktop {
                         };
                         ui.painter().circle_filled(dot.center(), 4.5, color);
                         resp.on_hover_text(tip);
+                        if let Some(tag) = self.available_update() {
+                            let version = tag.trim_start_matches('v').to_owned();
+                            let page = retroloom::updates::release_page(tag);
+                            ui.add_space(6.);
+                            let tint = accent(ui);
+                            let note = Button::new((
+                                icon(ic::DOWNLOAD).size(17.).color(tint),
+                                RichText::new("Update available").size(14.).color(tint),
+                            ))
+                            .frame_when_inactive(false)
+                            .min_size(vec2(0., 32.));
+                            if ui
+                                .add(note)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(format!(
+                                    "Retroloom {version} is out. Opens its download page."
+                                ))
+                                .clicked()
+                            {
+                                ctx.open_url(OpenUrl::new_tab(page));
+                            }
+                        }
                         if custom {
                             let drag =
                                 ui.allocate_response(ui.available_size(), Sense::click_and_drag());

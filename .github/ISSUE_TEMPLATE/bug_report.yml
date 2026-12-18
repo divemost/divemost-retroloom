@@ -1,0 +1,77 @@
+name: Bug report
+description: Something in Retroloom doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Retroloom. Check [Troubleshooting](https://github.com/divemost/divemost-retroloom#troubleshooting) first; it covers the connection dot, games that aren't found and slow first starts.
+
+        Never paste your ScreenScraper password, and don't attach ROM files.
+  - type: input
+    id: version
+    attributes:
+      label: Retroloom version
+      description: Shown in Settings → Library & theme under Updates, and in the first line of a copied or saved API log.
+      placeholder: 0.1.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: computer
+    attributes:
+      label: Computer
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS on Apple silicon
+        - macOS on Intel
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: System version
+      description: For example macOS 15.2, or Ubuntu 24.04 with GNOME on Wayland.
+  - type: dropdown
+    id: firmware
+    attributes:
+      label: Firmware on the handheld
+      options:
+        - KNULLI
+        - Other (say which below)
+        - Not about a handheld
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include any message Retroloom showed, word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a library with …
+        2. Select …
+        3. Press Scrape
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+  - type: textarea
+    id: log
+    attributes:
+      label: API log
+      description: |
+        Optional. The lines around the problem from the API log (the **API log** button at the bottom right), or from the saved log in Documents/Retroloom/Logs. The log never contains passwords, URLs, file names or checksums.
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Optional. Drag images in here.

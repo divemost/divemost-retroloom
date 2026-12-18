@@ -59,6 +59,12 @@ struct Preferences {
     /// Where each session's API log is saved. Empty is Documents/Retroloom/Logs.
     log_dir: PathBuf,
     keep_logs: Keep,
+    /// Don't ask GitHub for new versions at startup.
+    no_update_check: bool,
+    /// When GitHub was last asked, in seconds since 1970.
+    update_checked: u64,
+    /// The newest release tag GitHub reported that is later than this version.
+    update: Option<String>,
 }
 
 const RECENT_LIBRARIES: usize = 8;
@@ -86,6 +92,12 @@ const LANGUAGES: [(&str, &str); 18] = [
     ("ko", "Korean"),
     ("zh", "Chinese"),
 ];
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 fn remember(recent: &mut Vec<PathBuf>, root: &Path) {
     recent.retain(|p| p != root);
@@ -182,6 +194,8 @@ struct Desktop {
     connected: Option<bool>,
     /// The background account check started at launch or after saving.
     account_check: Option<mpsc::Receiver<Option<bool>>>,
+    /// The background update check, at most once a day.
+    update_check: Option<mpsc::Receiver<Result<Option<String>, String>>>,
     preview_request: Option<Vec<Rom>>,
     refreshing: Option<std::time::Instant>,
     player: Option<player::Player>,
@@ -640,7 +654,55 @@ impl Desktop {
         });
     }
 
+    /// Asks GitHub for a newer release in the background, unless turned off or
+    /// done in the last day. A failed check is tried again at the next start.
+    fn check_for_update(&mut self, ctx: &Context) {
+        let now = unix_now();
+        let since = now.checked_sub(self.prefs.update_checked);
+        if self.prefs.no_update_check
+            || since.is_some_and(|s| s < retroloom::updates::INTERVAL.as_secs())
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.update_check = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())
+                .and_then(|runtime| {
+                    runtime.block_on(retroloom::updates::check(
+                        retroloom::updates::API,
+                        env!("CARGO_PKG_VERSION"),
+                    ))
+                });
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// The newer version to point at, if any and if checking is on.
+    fn available_update(&self) -> Option<&str> {
+        let tag = self.prefs.update.as_deref()?;
+        (!self.prefs.no_update_check
+            && retroloom::updates::is_newer(tag, env!("CARGO_PKG_VERSION")))
+        .then_some(tag)
+    }
+
     fn poll(&mut self, ctx: &Context) {
+        if let Some(rx) = &self.update_check {
+            match rx.try_recv() {
+                Ok(Ok(update)) => {
+                    self.prefs.update = update;
+                    self.prefs.update_checked = unix_now();
+                    self.update_check = None;
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => self.update_check = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Some(rx) = &self.account_check {
             match rx.try_recv() {
                 Ok(status) => {
@@ -1046,6 +1108,29 @@ impl Desktop {
             ui.selectable_value(&mut self.prefs.log_utc, false, "Local time");
             ui.selectable_value(&mut self.prefs.log_utc, true, "UTC");
         });
+        ui.add_space(10.);
+        ui.heading("Updates");
+        let mut check = !self.prefs.no_update_check;
+        if ui
+            .checkbox(&mut check, "Check for new versions once a day")
+            .changed()
+        {
+            self.prefs.no_update_check = !check;
+            if check {
+                self.prefs.update_checked = 0;
+                self.check_for_update(ui.ctx());
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("This is version {}.", env!("CARGO_PKG_VERSION")));
+            if let Some(tag) = self.available_update() {
+                ui.hyperlink_to(
+                    format!("{} is available", tag.trim_start_matches('v')),
+                    retroloom::updates::release_page(tag),
+                );
+            }
+        });
+        ui.weak("Retroloom asks github.com for its list of releases. Nothing else is sent.");
         ui.separator();
         ui.collapsing("Open Sans license", |ui| {
             ui.label(include_str!("../packaging/fonts/LICENSE.txt"));
@@ -1388,6 +1473,7 @@ fn main() -> eframe::Result {
             theme::install(&cc.egui_ctx);
             app.start_log_file();
             app.check_account(&cc.egui_ctx);
+            app.check_for_update(&cc.egui_ctx);
             if let Some(root) = std::env::args_os().nth(1) {
                 app.scan(root.into())
             } else if let Some(last) = app.prefs.recent.first().cloned() {
@@ -1440,6 +1526,72 @@ mod tests {
 
     /// Hiding either side panel slides it to its 46-point rail over a few
     /// frames instead of jumping, and showing it slides it back.
+    #[test]
+    fn a_newer_release_shows_a_note_that_opens_its_page() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let mut app = Desktop::default();
+        let frame = |app: &mut Desktop, events: Vec<eframe::egui::Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.chrome(ui, true));
+            output.textures_delta.clear();
+            output
+        };
+        fn find(shape: &epaint::Shape, text: &str) -> Option<Rect> {
+            match shape {
+                epaint::Shape::Text(t) if t.galley.text() == text => {
+                    Some(Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let note = |output: &FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| find(&s.shape, "Update available"))
+        };
+        let current = concat!("v", env!("CARGO_PKG_VERSION"));
+        for tag in [None, Some("v0.0.1"), Some(current), Some("nightly")] {
+            app.prefs.update = tag.map(Into::into);
+            assert!(note(&frame(&mut app, vec![])).is_none(), "{tag:?}");
+        }
+        app.prefs.update = Some("v99.0.0".into());
+        let at = note(&frame(&mut app, vec![]))
+            .expect("a note for v99.0.0")
+            .center();
+        app.prefs.no_update_check = true;
+        assert!(note(&frame(&mut app, vec![])).is_none());
+        app.prefs.no_update_check = false;
+        let press = |pressed| eframe::egui::Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut app, vec![eframe::egui::Event::PointerMoved(at)]);
+        frame(&mut app, vec![press(true)]);
+        let output = frame(&mut app, vec![press(false)]);
+        let opened: Vec<_> = output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                OutputCommand::OpenUrl(open) => Some(open.url.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            opened,
+            ["https://github.com/divemost/divemost-retroloom/releases/tag/v99.0.0"]
+        );
+    }
+
     #[test]
     fn side_panels_slide_to_a_rail_and_back() {
         let ctx = Context::default();

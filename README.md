@@ -63,6 +63,8 @@ You can also run `./retroloom` from the extracted folder without installing. Fol
 
 ### Updating
 
+Retroloom checks GitHub for a new version once a day and shows **Update available** at the top when there is one; click it to open the download page. Users of a beta also hear about newer betas. Turn the check off under **Settings → Library & theme → Updates**.
+
 Install the new version the same way; your settings, accounts, recent libraries, backups and logs stay. Only one Retroloom window runs at a time, so close it before updating.
 
 <details>
@@ -105,7 +107,7 @@ Retroloom reopens your last library at startup. The library button at the top li
 | **Account** | Your ScreenScraper username and password, saved in the system keyring (Windows Credential Manager, macOS Keychain or Linux Secret Service). **Test saved account** and **Forget account**. |
 | **Metadata** | Language for names, descriptions and genres (English, French, German, Spanish, Italian, Portuguese, Dutch, Swedish, Danish, Norwegian, Finnish, Polish, Hungarian, Turkish, Russian, Japanese, Korean or Chinese; English when ScreenScraper has no text in yours). Region order such as `eu,wor,us,jp`. **Try filename if hashes miss**. |
 | **Artwork & video** | Which media to download, the preferred image width, and **Media only** (update media without touching names or descriptions). |
-| **Library & theme** | How listed games are treated (see below), folder aliases, the backup and log folders and how many of each to keep, light or dark theme, and API log times (local or UTC). |
+| **Library & theme** | How listed games are treated (see below), folder aliases, the backup and log folders and how many of each to keep, light or dark theme, API log times (local or UTC), and the daily update check. |
 
 Click outside the Settings window or press Esc to close it.
 
@@ -200,7 +202,7 @@ Extra catalogue fields go under `retroloom_*` tags, where ScreenScraper supplies
 <details>
 <summary>Privacy and security</summary>
 
-Your ScreenScraper password is stored only in the system keyring and is sent only to ScreenScraper, over HTTPS (their API requires it in each request). Official builds include Retroloom's developer ID, with ScreenScraper's permission. Media is only downloaded from screenscraper.fr. See the [security review](docs/security.md).
+Your ScreenScraper password is stored only in the system keyring and is sent only to ScreenScraper, over HTTPS (their API requires it in each request). Official builds include Retroloom's developer ID, with ScreenScraper's permission. Media is only downloaded from screenscraper.fr. Once a day Retroloom asks api.github.com for its list of releases; that request carries only the app version (`Retroloom/<version>`) and can be turned off in Settings. See the [security review](docs/security.md).
 
 </details>
 

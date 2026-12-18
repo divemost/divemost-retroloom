@@ -27,6 +27,8 @@ An OS file lock on an empty instance.lock in the application profile prevents du
 
 The initial ZIP 2.6.1 lockfile failed RustSec auditing with six vulnerabilities. Updated to 9.9.0. No advisory is suppressed. Track the six unmaintained warnings covering zbus_names, zvariant and zvariant_derive in the desktop dependency graph. Run cargo audit with a fresh advisory database before packaging.
 
+The update check (`src/updates.rs`) makes one unauthenticated HTTPS GET to `api.github.com/repos/divemost/divemost-retroloom/releases` at most once a day, unless turned off in Settings. It sends only the `Retroloom/<version>` User-Agent and GitHub's Accept and API version headers: no account, library or machine data. It refuses redirects and bodies over 2 MiB, and stores only the newest later tag and the check time in the preferences. The note opens `github.com/divemost/divemost-retroloom/releases/tag/<tag>` only when the tag parses as a version; anything else opens the releases list, so response text never becomes a path or query. Nothing is downloaded or installed automatically.
+
 Regression coverage includes corrupt archives, traversal and encryption flags, inflated size claims, ambiguous members and provider responses, duplicate media, symlinks, DTD rejection, interrupted or concurrent exports, retries, quotas and redirect refusal. The blank MP4 fixture is a synthetic black frame sequence generated with FFmpeg using the lavfi color source. Never attach real ROMs, account records, raw API results or identifying library logs to tests.
 
 ## Library inspector

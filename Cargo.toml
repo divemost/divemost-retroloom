@@ -21,7 +21,7 @@ walkdir = "2"
 roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
 serde = {version = "1", features = ["derive"]}
-eframe = {version = "0.38", default-features = false, features = ["x11","wayland","glow","accesskit","default_fonts","clipboard","persistence"]}
+eframe = {version = "0.38", default-features = false, features = ["x11","wayland","glow","accesskit","default_fonts","clipboard","links","persistence"]}
 rfd = "0.18"
 keyring = {version = "3", features = ["windows-native","apple-native","sync-secret-service","crypto-rust","vendored"]}
 openh264 = "0.9.10"

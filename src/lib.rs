@@ -10,3 +10,4 @@ pub mod roms;
 pub mod screenscraper;
 pub mod storage;
 pub mod systems;
+pub mod updates;

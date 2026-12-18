@@ -1,0 +1,43 @@
+name: System or firmware request
+description: Ask for a system, a file type or a firmware Retroloom doesn't support yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Retroloom supports KNULLI first. The [supported systems](https://github.com/divemost/divemost-retroloom#supported-systems) list shows what it reads today.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What's missing?
+      options:
+        - A system folder Retroloom skips
+        - A file type in a system folder it already reads
+        - Another firmware (ROCKNIX, Batocera, muOS…)
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware and version
+      description: As shown in the firmware's system information.
+    validations:
+      required: true
+  - type: input
+    id: folder
+    attributes:
+      label: System folder name
+      description: The folder name on the card, for example `naomi` or `msx2`.
+  - type: input
+    id: extensions
+    attributes:
+      label: File extensions
+      description: For example `.chd`, `.m3u` or `.zip`.
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: |
+        Anything that helps: where the firmware lists its systems (a link to its es_systems file or docs), where it expects gamelist.xml and media, or how its scraper names media files. Please don't attach ROM files.
+    validations:
+      required: true
