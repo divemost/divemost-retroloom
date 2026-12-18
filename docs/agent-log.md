@@ -33,6 +33,33 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Heal a window restored too small
+
+The owner saw beta 2 open as a tiny window in the top-left corner (logo and title only, about 170×45 px), which was hard to enlarge.
+
+- **Cause** (the lead read it in the sources):
+  - eframe 0.38.1 saves the window geometry on auto-save and on exit without checking whether the window is minimized (`epi_integration.rs` ~476–494).
+  - A minimized Windows window reports a tiny size and a position of about −32000.
+  - On restore, egui-winit drops the off-screen position but only raises the size to 64×64, and `with_min_inner_size` isn't applied to it.
+  - Most likely the earlier build was minimized when the installer or uninstaller closed it.
+- **Who did what:**
+  - The DVM Implementation Engineer (OpenCode, glm-5.3, profile as configured) made the fix.
+  - The lead reviewed it and reran the checks.
+- **Fix** (`src/main.rs`):
+  - `Desktop::heal_window` runs on the first frames, at most once per launch, and waits until the viewport info is present.
+  - It skips minimized windows (and keeps waiting) and maximized ones (and stops).
+  - Below 900×550 (minus 2 pt of slack), the pure `heal_commands` sends `InnerSize` (1440×900, clamped to the monitor minus 48 pt, never below the minimum), a centred `OuterPosition` and `MinInnerSize`.
+  - `WINDOW_DEFAULT` and `WINDOW_MIN` are shared with `main()`'s `ViewportBuilder`.
+  - DESIGN.md has one sentence under Layout.
+- **Prevention:** skipped. eframe's save on exit (`glow_integration.rs` `save_and_destroy`) runs before `App::on_exit`, so no clean hook can stop a minimized close from saving. The self-heal also repairs the bad state already saved on the owner's PC.
+- **Tests:** 5 new, headless, feeding `RawInput.viewports`: the tiny window is healed once, windows at the minimum are left alone, minimized windows wait, a small monitor is clamped, and there is no repeat.
+- **Checks:**
+  - `cargo fmt --check` OK.
+  - `cargo clippy --offline --locked --all-targets -- -D warnings` OK.
+  - `cargo test --offline --locked --all-targets`: 111 passed.
+- **Not verified on Windows:** install over a build, minimize, close it from the taskbar, then relaunch (Open item 8).
+- Codex's uncommitted log entries were left out of this commit.
+
 ## 2026-12-18 · Claude · Drag the side rails open
 
 The owner asked: "the sliding of the sidebars can close them, but i would like to also be able to open them in the same way."

@@ -70,6 +70,18 @@ struct Preferences {
 
 const RECENT_LIBRARIES: usize = 8;
 
+/// The window's default and minimum size in points, shared by `main`'s
+/// `ViewportBuilder` and the first-frame heal of a window that eframe
+/// restored too small to use.
+const WINDOW_DEFAULT: Vec2 = vec2(1440., 900.);
+const WINDOW_MIN: Vec2 = vec2(900., 550.);
+/// How far below `WINDOW_MIN` a restored window may be before the first-frame
+/// heal resizes it: slack for rounding, not for user choices.
+const HEAL_SLACK: f32 = 2.;
+/// Points left free at a monitor's edge when a healed window is clamped to
+/// fit, so the taskbar and shell bars stay uncovered.
+const HEAL_MARGIN: f32 = 48.;
+
 /// Languages offered for names, descriptions and genres, as ScreenScraper's
 /// two-letter `langue` codes. Text missing in the chosen language falls back
 /// to English.
@@ -190,6 +202,9 @@ struct Desktop {
     /// When Retroloom's code started, and how long Windows spent before that;
     /// logged once the first frame is drawn.
     launched: Option<(std::time::Instant, Option<std::time::Duration>)>,
+    /// Whether the first-frame window heal has run, or was found unnecessary.
+    /// At most once per launch, so it never fights a later user resize.
+    window_healed: bool,
     /// Green when the last account check worked, red when a saved account
     /// couldn't connect, gray when no account is saved (or not checked yet).
     connected: Option<bool>,
@@ -1205,6 +1220,43 @@ impl Desktop {
         }
         self.settings = open;
     }
+
+    /// Heals, at most once per launch, a window that eframe restored too
+    /// small to use. eframe 0.38 saves the window geometry on auto-save and
+    /// on exit without checking whether the window is minimized, and a
+    /// minimized Windows window reports a tiny inner size and an off-screen
+    /// position. On the next start the position is dropped, but the size
+    /// survives (`main`'s `with_min_inner_size` isn't applied to it), and
+    /// with the app's own title bar there is no OS frame to drag it bigger.
+    fn heal_window(&mut self, ctx: &Context) {
+        if self.window_healed {
+            return;
+        }
+        // The viewport info can be missing on the very first frame; look
+        // again on the next one.
+        let (inner, monitor, minimized, maximized) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.inner_rect.map(|r| r.size()),
+                viewport.monitor_size,
+                viewport.minimized,
+                viewport.maximized,
+            )
+        });
+        let (Some(inner), Some(monitor)) = (inner, monitor) else {
+            return;
+        };
+        if minimized.unwrap_or(false) || maximized.unwrap_or(false) {
+            // Resizing a minimized window does nothing; a maximized one is
+            // healthy. Keep waiting while minimized, stop once maximized.
+            self.window_healed = maximized == Some(true);
+            return;
+        }
+        self.window_healed = true;
+        for command in heal_commands(inner, monitor) {
+            ctx.send_viewport_cmd(command);
+        }
+    }
 }
 
 impl eframe::App for Desktop {
@@ -1216,6 +1268,7 @@ impl eframe::App for Desktop {
         if let Some((started, before_main)) = self.launched.take() {
             self.activity.log.startup(before_main, started.elapsed());
         }
+        self.heal_window(&ctx);
         self.poll(&ctx);
         if self.job.is_none()
             && self.confirm.is_none()
@@ -1424,6 +1477,33 @@ fn warm_up(args: impl IntoIterator<Item = OsString>) -> bool {
         .is_some_and(|arg| arg.as_os_str() == OsStr::new("--warm-up"))
 }
 
+/// The viewport commands that fix a window restored below `WINDOW_MIN` on a
+/// monitor `monitor` points in size; empty when the window is big enough.
+/// The size is the default clamped to the monitor, and never below the
+/// minimum.
+fn heal_commands(inner: Vec2, monitor: Vec2) -> Vec<ViewportCommand> {
+    if inner.x >= WINDOW_MIN.x - HEAL_SLACK && inner.y >= WINDOW_MIN.y - HEAL_SLACK {
+        return Vec::new();
+    }
+    let size = WINDOW_DEFAULT
+        .at_most(monitor - vec2(HEAL_MARGIN, HEAL_MARGIN))
+        .at_least(WINDOW_MIN);
+    // eframe dropped the restored off-screen position, so the window sits on
+    // the primary monitor: centre it on that monitor, measured from the
+    // origin. Windows draws Retroloom's own title bar, so the outer size is
+    // the inner size; elsewhere the OS decorations shift it a little.
+    let position = pos2(
+        ((monitor.x - size.x) / 2.).at_least(0.),
+        ((monitor.y - size.y) / 2.).at_least(0.),
+    );
+    vec![
+        ViewportCommand::InnerSize(size),
+        ViewportCommand::OuterPosition(position),
+        // Hold the minimum afterwards; it wasn't applied to the restored size.
+        ViewportCommand::MinInnerSize(WINDOW_MIN),
+    ]
+}
+
 fn main() -> eframe::Result {
     // Checked before anything else: a warm-up run exits at once, before the
     // single-instance lock could hand it to a running window and before the
@@ -1453,9 +1533,9 @@ fn main() -> eframe::Result {
         eframe::icon_data::from_png_bytes(include_bytes!("../packaging/retroloom.png")).unwrap();
     let native = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([1440., 900.])
+            .with_inner_size(WINDOW_DEFAULT)
             .with_decorations(!cfg!(target_os = "windows"))
-            .with_min_inner_size([900., 550.])
+            .with_min_inner_size(WINDOW_MIN)
             // Linux desktops match the window to retroloom.desktop by this name.
             // It must stay "Retroloom": eframe also names the settings folder after it.
             .with_app_id("Retroloom")
@@ -1866,6 +1946,155 @@ mod tests {
         assert!(between(|e| e.1, open.1), "{closing:?}");
         (app.nav_collapsed, app.collapsed) = (false, false);
         assert_eq!(*run(&mut app).last().unwrap(), open);
+    }
+
+    /// A context for window-heal frames, with theme sync off so the harness
+    /// doesn't emit `SetTheme` alongside the commands under test.
+    fn heal_context() -> Context {
+        let ctx = Context::default();
+        ctx.options_mut(|options| options.sync_window_theme = false);
+        ctx
+    }
+
+    /// A root `ViewportInfo` for a window restored at `inner` points on a
+    /// monitor `monitor` points in size.
+    fn restored(inner: Vec2, monitor: Vec2) -> ViewportInfo {
+        ViewportInfo {
+            inner_rect: Some(Rect::from_min_size(Pos2::ZERO, inner)),
+            monitor_size: Some(monitor),
+            minimized: Some(false),
+            maximized: Some(false),
+            ..Default::default()
+        }
+    }
+
+    /// Feeds `app.heal_window` one frame with the given root viewport and
+    /// returns the viewport commands that frame sent.
+    fn healed_commands(
+        ctx: &Context,
+        app: &mut Desktop,
+        info: &ViewportInfo,
+    ) -> Vec<ViewportCommand> {
+        let mut input = RawInput {
+            screen_rect: info.inner_rect,
+            ..Default::default()
+        };
+        input.viewports.insert(ViewportId::ROOT, info.clone());
+        let mut output = ctx.run_ui(input, |ui| app.heal_window(ui.ctx()));
+        output.textures_delta.clear();
+        output.viewport_output[&ViewportId::ROOT].commands.clone()
+    }
+
+    #[test]
+    fn a_window_restored_too_small_is_healed_once() {
+        let ctx = heal_context();
+        let mut app = Desktop::default();
+        // The very first frame can arrive before the window info does.
+        assert_eq!(
+            healed_commands(&ctx, &mut app, &ViewportInfo::default()),
+            vec![]
+        );
+        assert!(!app.window_healed);
+        // What beta 2 restored on Windows: a geometry saved while the
+        // window was minimized, too small to grab.
+        let tiny = restored(vec2(160., 28.), vec2(1920., 1080.));
+        assert_eq!(
+            healed_commands(&ctx, &mut app, &tiny),
+            vec![
+                ViewportCommand::InnerSize(vec2(1440., 900.)),
+                ViewportCommand::OuterPosition(pos2(240., 90.)),
+                ViewportCommand::MinInnerSize(vec2(900., 550.)),
+            ]
+        );
+        // At most once per launch: later frames send nothing, even while
+        // the window is still tiny, and never fight a later user resize.
+        assert_eq!(healed_commands(&ctx, &mut app, &tiny), vec![]);
+        assert_eq!(
+            healed_commands(
+                &ctx,
+                &mut app,
+                &restored(vec2(1440., 900.), vec2(1920., 1080.))
+            ),
+            vec![]
+        );
+        assert!(app.window_healed);
+    }
+
+    #[test]
+    fn a_window_at_or_above_the_minimum_is_left_alone() {
+        let ctx = heal_context();
+        // Exactly the minimum is a user choice, and a point or two below it
+        // is rounding; both are healthy.
+        for inner in [vec2(1440., 900.), vec2(900., 550.), vec2(899., 549.)] {
+            let mut app = Desktop::default();
+            assert_eq!(
+                healed_commands(&ctx, &mut app, &restored(inner, vec2(1920., 1080.))),
+                vec![],
+                "{inner:?}"
+            );
+            assert!(app.window_healed, "{inner:?}");
+        }
+    }
+
+    #[test]
+    fn a_minimized_window_waits_instead_of_being_resized() {
+        let ctx = heal_context();
+        let mut app = Desktop::default();
+        let mut tiny = restored(vec2(160., 28.), vec2(1920., 1080.));
+        tiny.minimized = Some(true);
+        assert_eq!(healed_commands(&ctx, &mut app, &tiny), vec![]);
+        assert!(!app.window_healed);
+        // Restored from the taskbar, the tiny window is healed after all.
+        tiny.minimized = Some(false);
+        assert_eq!(
+            healed_commands(&ctx, &mut app, &tiny),
+            vec![
+                ViewportCommand::InnerSize(vec2(1440., 900.)),
+                ViewportCommand::OuterPosition(pos2(240., 90.)),
+                ViewportCommand::MinInnerSize(vec2(900., 550.)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_maximized_window_is_never_healed() {
+        let ctx = heal_context();
+        let mut app = Desktop::default();
+        let mut tiny = restored(vec2(160., 28.), vec2(1920., 1080.));
+        tiny.maximized = Some(true);
+        assert_eq!(healed_commands(&ctx, &mut app, &tiny), vec![]);
+        assert!(app.window_healed);
+        assert_eq!(healed_commands(&ctx, &mut app, &tiny), vec![]);
+    }
+
+    #[test]
+    fn a_small_monitor_clamps_the_heal_but_not_below_the_minimum() {
+        let ctx = heal_context();
+        let mut app = Desktop::default();
+        // 1280×720: the default shrinks to fit but stays above the minimum.
+        assert_eq!(
+            healed_commands(
+                &ctx,
+                &mut app,
+                &restored(vec2(160., 28.), vec2(1280., 720.))
+            ),
+            vec![
+                ViewportCommand::InnerSize(vec2(1232., 672.)),
+                ViewportCommand::OuterPosition(pos2(24., 24.)),
+                ViewportCommand::MinInnerSize(vec2(900., 550.)),
+            ]
+        );
+        // A monitor whose margin-clamped size is below the minimum still
+        // gets a usable window, centred as far as it fits.
+        let mut app = Desktop::default();
+        assert_eq!(
+            healed_commands(&ctx, &mut app, &restored(vec2(64., 64.), vec2(800., 580.))),
+            vec![
+                ViewportCommand::InnerSize(vec2(900., 550.)),
+                ViewportCommand::OuterPosition(pos2(0., 15.)),
+                ViewportCommand::MinInnerSize(vec2(900., 550.)),
+            ]
+        );
     }
 
     /// The Windows installer states the version twice by hand; both must
