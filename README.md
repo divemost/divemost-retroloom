@@ -40,7 +40,7 @@ Retroloom isn't code-signed yet, so each system warns you the first time. The st
 1. Run `Retroloom-<version>-Setup.exe`.
 2. If **Windows protected your PC** appears, choose **More info → Run anyway**. Windows checks a program it hasn't seen before, so the installer can take several seconds to appear.
 3. Click through the installer. It installs for your user only (no administrator rights needed) and adds a Start menu entry.
-4. Leave **Launch Retroloom** ticked on the last page and click **Finish**. The first start can also take a few seconds.
+4. Leave **Launch Retroloom** ticked on the last page and click **Finish**. Just before that page, setup shows **Preparing Retroloom...** for a few seconds while Windows checks the new program, so the first start itself is quick.
 
 To uninstall, use **Settings → Apps → Installed apps → Retroloom**.
 
@@ -149,7 +149,7 @@ If your folders have other names, add aliases under **Settings → Library & the
 - **The dot at the top is red.** A saved account couldn't connect. Check your internet connection, then **Settings → Account → Test saved account**. A gray dot means no account is saved yet.
 - **A game isn't found.** Rename it closer to its real title and turn on **Settings → Metadata → Try filename if hashes miss**. Then use **Review game → Preview changes** to check the match before saving. [This test library](docs/Retroloom-Filename-Test.zip?raw=true) shows how filename lookups behave.
 - **Something went wrong during a scrape.** Open **API log** at the bottom right. It shows every request, the response, timings, your remaining quota and errors. **Warnings & errors** filters it. The copy icon copies the log for a bug report; read it before sharing.
-- **The first start is slow.** Builds aren't code-signed yet, so Windows and macOS check each new version before running it. Later starts are quick. The **Startup** line near the top of the API log shows how long Retroloom itself took to open its window.
+- **The first start is slow.** Builds aren't code-signed yet, so Windows and macOS check each new version before running it. The Windows installer now runs that check during setup, so the first start after installing should be quick. On macOS, and when running the executable from a development build, the first start can still take a few seconds; later starts are quick. The **Startup** line near the top of the API log shows how long Retroloom itself took to open its window.
 - **"Quota or request limit reached".** ScreenScraper limits requests per day. Wait until the next day, or check your limits on screenscraper.fr.
 
 ## Status

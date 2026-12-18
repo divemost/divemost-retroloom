@@ -33,6 +33,29 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-18 · Claude · Installer warm-up for the first launch
+
+The owner measured beta 2 on Windows. First launch after installing: "Window ready 5291 ms after the process started (5095 ms before Retroloom's code ran)". Second launch: 195 ms (43 ms before). The delay is Windows Defender's first-run check of the new, unsigned executable, which happens before `main`. The owner asked: "Add the installer warm-up: a --warm-up flag run hidden at the end of setup, done by the Implementation Engineer".
+
+- **Who did what:**
+  - The DVM Implementation Engineer (OpenCode, glm-5.3, profile as configured) made the change.
+  - The lead reviewed it and fixed README install step 4, which still promised a slow first start.
+- **Code:**
+  - `src/main.rs::warm_up(args)` is checked as the first statement of `main()`. `retroloom --warm-up` returns at once: before the single-instance lock, logging, settings and eframe, and before the first argument would be taken as a library path.
+  - Unit test `tests::warm_up_only_when_the_first_argument_is_exactly_the_flag`.
+- **Installer:** `packaging/retroloom.iss` `[Run]` has a new entry, `retroloom.exe --warm-up` with `runhidden waituntilterminated` and the status "Preparing Retroloom...". It runs before the "Launch Retroloom" box, and on silent installs too.
+- **Integration test:** `tests/warm_up.rs` runs the built binary with `--warm-up` and expects a quick success with no display.
+- **README:** install step 4, and the "first start is slow" troubleshooting tip (macOS and development builds still have it).
+- **Checks:**
+  - `cargo fmt --check` OK.
+  - `cargo clippy --offline --locked --all-targets -- -D warnings` OK.
+  - `cargo test --offline --locked --all-targets`: 104 passed.
+  - `./target/debug/retroloom --warm-up` exits 0 in 4 ms.
+- **Not verified:**
+  - Inno Setup and Windows can't run here; CI's silent install and uninstall step will exercise the new entry.
+  - Whether Defender's verdict carries over to the first real launch can only be seen on a fresh version on the owner's PC.
+- Codex's uncommitted log entries were left out of this commit.
+
 ## 2026-12-18 · Claude · Prepare 0.1.0-beta.2 as a draft release
 
 The owner asked to "Prepare 0.1.0-beta.2 as a draft release (don't publish)".

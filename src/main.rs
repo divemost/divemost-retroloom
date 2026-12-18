@@ -24,6 +24,7 @@ use retroloom::{
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    ffi::{OsStr, OsString},
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering, mpsc},
@@ -1412,7 +1413,24 @@ fn process_started() -> Option<std::time::SystemTime> {
     None
 }
 
+/// Whether this process was started as the installer's warm-up run. The
+/// installer runs `retroloom --warm-up` once, hidden, while its progress
+/// page is showing, so Windows Defender's first-run check of the new,
+/// unsigned executable happens during setup instead of delaying the first
+/// real launch. `args` are the arguments after the program name.
+fn warm_up(args: impl IntoIterator<Item = OsString>) -> bool {
+    args.into_iter()
+        .next()
+        .is_some_and(|arg| arg.as_os_str() == OsStr::new("--warm-up"))
+}
+
 fn main() -> eframe::Result {
+    // Checked before anything else: a warm-up run exits at once, before the
+    // single-instance lock could hand it to a running window and before the
+    // first argument is taken for a library path to open.
+    if warm_up(std::env::args_os().skip(1)) {
+        return Ok(());
+    }
     let launched = (
         std::time::Instant::now(),
         process_started().and_then(|t| std::time::SystemTime::now().duration_since(t).ok()),
@@ -1487,6 +1505,17 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn warm_up_only_when_the_first_argument_is_exactly_the_flag() {
+        assert!(warm_up([OsString::from("--warm-up")]));
+        assert!(!warm_up([]));
+        assert!(!warm_up([OsString::from("/userdata/roms")]));
+        assert!(!warm_up([
+            OsString::from("/userdata/roms"),
+            OsString::from("--warm-up")
+        ]));
+    }
+
     #[test]
     fn presses_on_panels_close_settings_but_drop_downs_do_not() {
         let window = LayerId::new(Order::Middle, Id::unique("Settings"));

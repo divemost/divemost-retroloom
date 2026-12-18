@@ -32,5 +32,7 @@ Source: "fonts\*.txt"; DestDir: "{app}\fonts"; Flags: ignoreversion
 Name: "{userprograms}\Retroloom"; Filename: "{app}\retroloom.exe"
 
 [Run]
+; Run the new executable once, hidden, so Windows' first-run check happens during setup instead of delaying the first real launch.
+Filename: "{app}\retroloom.exe"; Parameters: "--warm-up"; StatusMsg: "Preparing Retroloom..."; Flags: runhidden waituntilterminated
 ; A "Launch Retroloom" tick box on the last page, ticked by default.
 Filename: "{app}\retroloom.exe"; Description: "Launch Retroloom"; Flags: nowait postinstall skipifsilent
