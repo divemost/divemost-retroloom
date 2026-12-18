@@ -23,7 +23,7 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
 8. **Desktop verification.** Check the Windows title bar (including the **Update available** note: point a test build at an older version, or set `update` in the saved preferences, and click it), high DPI (including Segoe UI text from "Segoe UI on Windows" on 1080p and 1440p), keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
-10. **Release checklist.** 0.1.0-beta.1 is published as a pre-release (see "Publish 0.1.0-beta.1"). See docs/checklist.md for outstanding device and Windows checks before a non-beta release.
+10. **Release checklist.** 0.1.0-beta.2 is GitHub's Latest release; 0.1.0-beta.1 stays a pre-release (see "Make 0.1.0-beta.2 a full release"). See docs/checklist.md for outstanding device and Windows checks before a non-beta release.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
@@ -32,6 +32,18 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
 
 ---
+
+## 2026-12-19 · Claude · Make 0.1.0-beta.2 a full release
+
+The owner asked to make beta 2 "an actual release" after publishing it as a pre-release.
+
+- **Changed** with `gh release edit v0.1.0-beta.2 --prerelease=false --latest`.
+  - Checked: isDraft=false, isPrerelease=false, and `/releases/latest` returns `v0.1.0-beta.2`.
+  - The release list shows beta 2 as Latest and beta 1 (`fab2f8c`) as Pre-release.
+- **Only GitHub's label changed.** The tag stays at `3c07281`, the files are the same and the version is still `0.1.0-beta.2`.
+- **Update check unaffected:** `src/updates.rs` decides by the version string, not by the label. Beta 2 users are offered later betas and final releases; users on a final version are still not offered betas.
+- **A final 0.1.0** would need a version bump, a new build and new release notes. Not started.
+- **Checks:** no code changed since `ff29507` (fmt, clippy and 111 tests passed there).
 
 ## 2026-12-18 · Claude · Publish 0.1.0-beta.2 as a pre-release
 
