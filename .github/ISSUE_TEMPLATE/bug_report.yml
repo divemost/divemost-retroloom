@@ -13,7 +13,7 @@ body:
     attributes:
       label: Retroloom version
       description: Shown in Settings → Library & theme under Updates, and in the first line of a copied or saved API log.
-      placeholder: 0.1.0-beta.1
+      placeholder: 0.1.0
     validations:
       required: true
   - type: dropdown

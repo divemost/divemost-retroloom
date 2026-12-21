@@ -23,7 +23,7 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 7. **Old media names.** Media saved before `Name media files like KNULLI's scraper` is named `images/retroloom-<sha1>.<ext>` and stays referenced. A rename tool (rename the file and update the reference in `gamelist.xml`, with a backup) could tidy existing cards if the owner wants it.
 8. **Desktop verification.** Check the Windows title bar (including the **Update available** note: point a test build at an older version, or set `update` in the saved preferences, and click it), high DPI (including Segoe UI text from "Segoe UI on Windows" on 1080p and 1440p), keyboard navigation, mid-scrape controls, inline playback with physical audio output and system player fallback. The historical screenshot predates the new views. See DESIGN.md.
 9. **Extended metadata.** Test the supported fields against authorized live lookups and confirm whether the device retains retroloom_* extensions. The standard fields remain independent.
-10. **Release checklist.** 0.1.0-beta.2 is GitHub's Latest release; 0.1.0-beta.1 stays a pre-release (see "Make 0.1.0-beta.2 a full release"). See docs/checklist.md for outstanding device and Windows checks before a non-beta release.
+10. **Release checklist.** 0.1.0 is prepared locally (see "Prepare 0.1.0"); 0.1.0-beta.2 is GitHub's Latest release and 0.1.0-beta.1 a pre-release until 0.1.0 is published. See docs/checklist.md for outstanding device and Windows checks before a non-beta release.
 12. **More README screenshots (optional).** `docs/screenshots/video.png` (list + Astral Drift video) and `library.png` (list + Starbound Vale cover) were taken by the owner on Windows from the gallery sample and are in the README. A gallery view, Settings or the scrape dialog would add variety.
 13. **Language codes.** Settings → Metadata offers 18 languages as two-letter codes (`LANGUAGES` in `src/main.rs`). Only en and nl were checked against responses before. Check the others against ScreenScraper's `languesListe` or live `synopsis` entries; unknown codes fall back to English.
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
@@ -32,6 +32,19 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
 
 ---
+
+## 2026-12-21 · Claude · Prepare 0.1.0
+
+The owner asked to "Prepare a final 0.1.0 release as a draft". The DVM Release Manager (OpenCode, `opencode-go/glm-5.3-flash`, build, low) made the changes; I reviewed them and tightened the opening of the notes.
+
+- **Version** 0.1.0 in `Cargo.toml`, the root entry of `Cargo.lock`, `packaging/retroloom.iss` (AppVersion `0.1.0`, VersionInfoVersion `0.1.0.1000`, `Retroloom-0.1.0-Setup`), the README version line and the bug form's placeholder.
+- **Release notes** `docs/release-notes/0.1.0.md`: the first stable release, with no app changes since beta 2. They include an "Updating from a beta" paragraph (beta 2 users see Update available; beta 1 users download by hand). Known limitations are unchanged.
+- **No code changed** since `ff29507`. The README's "Early version" note stays.
+- **Startup after a reboot** (owner, beta 2 on Windows): 326 ms, of which 58 ms came before Retroloom's code. The warm-up's effect survives a reboot, so no splash screen is needed.
+- **Owner's real use:** scraped a real KNULLI SD card (10 games) on Windows with beta 2, and it worked without problems. Whether the handheld keeps the scrape marker after KNULLI rewrites `gamelist.xml` hasn't been checked yet.
+- **Not verified before calling it stable** (docs/checklist.md): the scrape marker on a KNULLI device (Open item 2), extended fields against live responses, the Windows checks in Open item 8, and macOS and Linux on real machines.
+- **Checks:** `cargo fmt --check` OK, `cargo clippy --offline --locked --all-targets -- -D warnings` OK, `cargo test --offline --locked --all-targets` 111 passed (47 + 33 + 18 + 4 + 8 + 1).
+- **Not done yet:** push and the Draft release run. Both need the owner's approval.
 
 ## 2026-12-19 · Claude · Make 0.1.0-beta.2 a full release
 
