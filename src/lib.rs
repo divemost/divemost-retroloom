@@ -1,6 +1,8 @@
 pub mod api_log;
 pub mod archives;
+pub mod cli;
 pub mod discs;
+pub mod dispatch;
 pub mod engine;
 pub mod export;
 pub mod gamelist;

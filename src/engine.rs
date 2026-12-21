@@ -243,6 +243,15 @@ pub enum Event {
     /// The game was prepared, but a media type couldn't be downloaded or saved.
     MediaIssue(PathBuf),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderFailure {
+    MissingCredentials,
+    Authentication,
+    RateLimited,
+    NotFound,
+    Other,
+}
+
 #[derive(Default, Debug)]
 pub struct Summary {
     pub prepared: usize,
@@ -251,6 +260,8 @@ pub struct Summary {
     pub systems_written: usize,
     pub cancelled: bool,
     pub blocked: bool,
+    /// Typed provider outcome for callers that must not classify display text.
+    pub provider: Option<ProviderFailure>,
 }
 
 /// The system folder and `gamelist.xml` key of a ROM, checked against the file
@@ -956,6 +967,26 @@ pub async fn run(
                     let message = match error {
                         Problem::Provider(e) => {
                             control.log.failure(&e);
+                            let provider = match &e {
+                                ApiError::MissingCredentials => ProviderFailure::MissingCredentials,
+                                ApiError::Authentication => ProviderFailure::Authentication,
+                                ApiError::RateLimited => ProviderFailure::RateLimited,
+                                ApiError::NotFound => ProviderFailure::NotFound,
+                                _ => ProviderFailure::Other,
+                            };
+                            let rank = |failure| match failure {
+                                ProviderFailure::NotFound => 1,
+                                ProviderFailure::Other => 2,
+                                ProviderFailure::MissingCredentials
+                                | ProviderFailure::Authentication
+                                | ProviderFailure::RateLimited => 3,
+                            };
+                            if summary
+                                .provider
+                                .is_none_or(|old| rank(old) <= rank(provider))
+                            {
+                                summary.provider = Some(provider);
+                            }
                             summary.blocked = matches!(
                                 e,
                                 ApiError::RateLimited

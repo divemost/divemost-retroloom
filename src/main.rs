@@ -425,7 +425,16 @@ impl Desktop {
         opt.preview = preview;
         opt.backup_dir = storage::backup_folder(&self.prefs.options);
         let aliases = self.prefs.aliases.clone();
+        let online_dir = eframe::storage_dir("Retroloom");
         self.start("Checking ScreenScraper account…", move |tx, ctl| {
+            let _online = match online_dir.as_deref() {
+                Some(dir) => match storage::try_lock(dir, "online.lock") {
+                    Ok(Some(lock)) => lock,
+                    Ok(None) => return Err("Another Retroloom scrape is running.".into()),
+                    Err(error) => return Err(error.to_string()),
+                },
+                None => return Err("Cannot lock the settings directory.".into()),
+            };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -1435,11 +1444,23 @@ fn heal_commands(inner: Vec2, monitor: Vec2) -> Vec<ViewportCommand> {
 }
 
 fn main() -> eframe::Result {
-    // Checked before anything else: a warm-up run exits at once, before the
-    // single-instance lock could hand it to a running window and before the
-    // first argument is taken for a library path to open.
-    if warm_up(std::env::args_os().skip(1)) {
-        return Ok(());
+    let args: Vec<OsString> = std::env::args_os().collect();
+    match retroloom::dispatch::mode(args.get(1).map(OsString::as_os_str)) {
+        // Checked before anything else: a warm-up run exits at once, before the
+        // single-instance lock could hand it to a running window and before the
+        // first argument is taken for a library path to open.
+        retroloom::dispatch::Mode::WarmUp => {
+            if warm_up(args.iter().skip(1).cloned()) {
+                return Ok(());
+            }
+        }
+        retroloom::dispatch::Mode::Cli => {
+            // T3 adds `#[cfg(windows)] console::attach()` here, before any output.
+            let settings_dir = eframe::storage_dir("Retroloom");
+            let env = retroloom::cli::Env::stdio(settings_dir);
+            std::process::exit(retroloom::cli::run(args, &env));
+        }
+        retroloom::dispatch::Mode::Gui => {}
     }
     let launched = (
         std::time::Instant::now(),
@@ -1502,7 +1523,11 @@ fn main() -> eframe::Result {
             app.start_log_file();
             app.check_account(&cc.egui_ctx);
             app.check_for_update(&cc.egui_ctx);
-            if let Some(root) = std::env::args_os().nth(1) {
+            // A `-psn_…` argument (older macOS, from Finder) isn't a folder.
+            if let Some(root) = std::env::args_os()
+                .nth(1)
+                .filter(|a| !a.to_str().is_some_and(|a| a.starts_with("-psn_")))
+            {
                 app.scan(root.into())
             } else if let Some(last) = app.prefs.recent.first().cloned() {
                 app.scan(last)
@@ -1524,6 +1549,36 @@ mod tests {
             OsString::from("/userdata/roms"),
             OsString::from("--warm-up")
         ]));
+    }
+
+    #[test]
+    fn preferences_ron_and_cli_settings_do_not_drift() {
+        let temp = tempfile::tempdir().unwrap();
+        let preferences = Preferences {
+            options: Options {
+                language: "nl".into(),
+                regions: "us,eu".into(),
+                width: 640,
+                filename_fallback: true,
+                ..Options::default()
+            },
+            aliases: "advance=gba".into(),
+            log_dir: temp.path().join("logs"),
+            keep_logs: Keep(9),
+            ..Preferences::default()
+        };
+        let encoded = ron::to_string(&preferences).unwrap();
+        let app_ron = ron::to_string(&BTreeMap::from([("preferences", encoded)])).unwrap();
+        std::fs::write(temp.path().join("app.ron"), app_ron).unwrap();
+        let (saved, source) = retroloom::cli::settings::read(Some(temp.path()), false).unwrap();
+        assert_eq!(source, "saved");
+        assert_eq!(
+            ron::to_string(&saved.options).unwrap(),
+            ron::to_string(&preferences.options).unwrap()
+        );
+        assert_eq!(saved.aliases, preferences.aliases);
+        assert_eq!(saved.log_dir, preferences.log_dir);
+        assert_eq!(saved.keep_logs, preferences.keep_logs);
     }
 
     #[test]

@@ -34,6 +34,38 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI T2: commands and dispatch
+
+Task T2 of `docs/plans/cli-0.2.0.md`, done by the DVM Senior Implementation Engineer (OpenCode, `opencode-go/kimi-k3.1-pro`, build, high) and reviewed by me.
+
+- **Dispatch** (`src/dispatch.rs`, standard library only, for the later shim):
+  - no argument or a folder opens the window, `--warm-up` is unchanged;
+  - `systems`, `scan`, `account`, `scrape`, `help` or any `-` option runs the CLI, before the single-instance lock and before eframe starts.
+- **Commands** (`src/cli/`):
+  - `systems`, `scan`, `account` and `scrape --dry-run|--yes`;
+  - JSON envelope schema 1, with non-ASCII escaped (D5);
+  - exit codes listed in `--help`;
+  - settings read from `app.ron` (read-only), with `--defaults`;
+  - `--match` and `--member` (D4);
+  - Ctrl+C through tokio `signal`;
+  - `cli-<stamp>.log` session logs;
+  - credentials only through `Credentials::load` (D2).
+- **Online lock:** `online.lock` is taken by CLI `account` and `scrape` and by the app's scrape worker (D3). When it's busy, the app shows "Stopped · Another Retroloom scrape is running."
+- **Engine hook:** `Summary.provider: Option<ProviderFailure>`, so the CLI can pick exit codes 4–7 without parsing message text.
+- **Dependencies:** clap 4.6.10 without default features (adds clap_builder, clap_derive, clap_lex, anstyle, strsim and heck), `ron` 0.12 (already locked), the tokio `signal` feature, and `default-run = "retroloom"`.
+- **My review fixes:**
+  - "1 games" is now "1 game".
+  - A `-psn_…` first argument (older macOS Finder launches) opens the window: in dispatch, and in the window's folder argument, which before this would have tried to open it as a folder.
+- **Tried by hand** (temporary HOME, the sample library):
+  - `scan` human and JSON output;
+  - `scrape` with no flag gives 2, with both flags gives 2;
+  - a missing card gives a JSON envelope with exit 3;
+  - an unknown flag with `--json` gives a usage envelope with exit 2;
+  - `account` without a keyring (sandbox) gives exit 4 and the keyring message;
+  - `--warm-up` exits 0.
+  - Not run live: `account` and `scrape` against ScreenScraper.
+- **Checks:** `cargo fmt --check` OK, clippy `-D warnings` OK, `cargo test --offline --locked --all-targets` 128 passed (63 + 34 + 18 + 4 + 8 + 1).
+
 ## 2026-12-21 · Claude · CLI T1: library refactors
 
 Task T1 of `docs/plans/cli-0.2.0.md`, done by the DVM Implementation Engineer (OpenCode, `opencode-go/glm-5.3`, build) and reviewed by me. Nothing changes in the app.
