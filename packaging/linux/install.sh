@@ -13,8 +13,12 @@ icons=$data/icons/hicolor
 
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$bin/retroloom" "$desktop" "$icons/256x256/apps/retroloom.png" "$icons/scalable/apps/retroloom.svg"
-    rm -rf "$app"
-    echo "Retroloom removed. Your libraries, backups and logs were not touched."
+    # Retroloom keeps its settings in this folder too, so remove only what was
+    # installed here. The folder goes only if nothing else is left in it.
+    rm -f "$app/retroloom" "$app/LICENSE" "$app/PLAYBACK-LICENSES.txt"
+    rm -rf "$app/fonts"
+    rmdir "$app" 2>/dev/null || true
+    echo "Retroloom removed. Your settings, libraries, backups and logs were not touched."
     exit 0
 fi
 
