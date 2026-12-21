@@ -29,9 +29,24 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
 16. **Linux and macOS builds.** Packaged by `unix.yml` (see "Linux and macOS builds"). They still need a person to try them on a real Mac and a Linux desktop: the window, fonts, the file chooser, the keyring, video playback and the macOS Gatekeeper flow. The macOS app isn't notarized; notarization needs an Apple Developer ID.
 17. **Unmaintained dependencies.** chrono was replaced by jiff ("Replace chrono with jiff"). `cargo audit` still warns about zvariant, zvariant_derive and zbus_names. Version 5 comes through eframe → accesskit (Linux screen readers) and goes away when egui moves to zbus 6. Version 4 is only in the lockfile (keyring's optional secret-service backend) and is never built. There are no vulnerabilities.
+18. **Command line for 0.2.0 (in progress).** The plan in `docs/plans/cli-0.2.0.md` was approved with the owner's decisions D1–D6 at its top. Tasks T1–T6 and the reviews are listed in its section 10.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
 
 ---
+
+## 2026-12-21 · Claude · Plan the 0.2.0 command line; keep Linux settings on uninstall
+
+- **CLI plan:** the owner wants subcommands of `retroloom` itself, with a `retroloom.com` shim on Windows. The DVM Software Architect (Claude Code, `claude-opus-5-5`, plan) wrote the plan, now saved as `docs/plans/cli-0.2.0.md`. The owner chose:
+  - D1: an optional PATH entry, ticked by default (HKCU only);
+  - D2: credentials from the keyring only;
+  - D3: the app's scrape also takes the shared online lock;
+  - D4: `--match` and `--member` are included;
+  - D5: JSON escapes non-ASCII characters;
+  - D6: the Linux uninstall is fixed separately (below).
+- **Linux uninstall** (`packaging/linux/install.sh`, found by the architect): `--uninstall` ran `rm -rf` on `$XDG_DATA_HOME/retroloom`. That's also eframe's settings folder, so it deleted `app.ron`, although the script promised settings would stay. It now removes only the installed files and `fonts/`, then the folder only if it's empty.
+  - Verified in a temporary HOME: after install, adding `app.ron` and uninstalling, only `app.ron` is left. Without it, the folder is gone.
+  - `shellcheck -s sh` is clean.
+- **Checks:** no Rust code changed, so I didn't run fmt, clippy or the tests.
 
 ## 2026-12-21 · Claude · Prepare 0.1.0
 
