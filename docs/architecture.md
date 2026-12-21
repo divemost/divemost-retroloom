@@ -10,6 +10,12 @@ Developer credentials must be issued by ScreenScraper; do not borrow or commit s
 API reference: https://www.screenscraper.fr/webapi2.php
 Live API response validation is pending. See the desktop toolkit decision below.
 
+## Command line
+
+`retroloom` is one binary. `src/dispatch.rs` (standard library only) looks at the first argument: none or a folder opens the window, `--warm-up` exits at once, and `systems`, `scan`, `account`, `scrape`, `help` or an option runs the command line. The command line lives in the library (`src/cli/`), never touches eframe, and reuses the engine: `library::read` for the card, `engine::plan` for what `scan` reports (the same decision `engine::run` makes), and `engine::run` with `preview` for `scrape --dry-run`. `cli::Env` injects the settings folder, the credential loader and the output streams, so tests drive it with a mock provider. `account` and `scrape` and the window's scrape share the `online.lock` file lock (`storage::try_lock`), because pacing is per process.
+
+On Windows `retroloom.exe` stays a GUI-subsystem program. In the command-line branch, `src/console.rs` keeps inherited handles and attaches to the parent console. The console-subsystem shim `src/bin/retroloom-shim.rs`, installed as `retroloom.com`, starts the sibling `retroloom.exe` and passes stdio and the exit code through, so `retroloom` works in cmd and PowerShell. The plan and its decisions are in `docs/plans/cli-0.2.0.md`.
+
 ## Compressed ROM requirements
 ZIP, 7z and gzip are first-class formats. Retain the original archive path for export; calculate both container fingerprints and supported internal ROM fingerprints using bounded streaming reads. Never extract onto the SD card. Multiple plausible members require explicit selection; do not silently select the first. Reject encrypted or unsupported archives with actionable errors. Enforce entry count, decompressed byte and processing limits, cancellation, and avoid following archive paths or links. Test corrupt archives, traversal names, oversized expansion and multiple ROM members. CHD/PBP are disc containers and require separate identification logic; preserve original files. RAR support deferred pending licensing and library review.
 

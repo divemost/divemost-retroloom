@@ -29,10 +29,27 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 15. **Code signing (decided: unsigned for now).** Unsigned builds start slowly the first time (Windows checks unknown files) and trigger SmartScreen; the README explains both. The owner turned down SignPath Foundation (free for open source) because SignPath Foundation would be the publisher. Their terms also require an existing release, a code signing policy and a privacy policy. Revisit with the owner's own certificate (e.g. Azure Artifact Signing) if the warning puts users off.
 16. **Linux and macOS builds.** Packaged by `unix.yml` (see "Linux and macOS builds"). They still need a person to try them on a real Mac and a Linux desktop: the window, fonts, the file chooser, the keyring, video playback and the macOS Gatekeeper flow. The macOS app isn't notarized; notarization needs an Apple Developer ID.
 17. **Unmaintained dependencies.** chrono was replaced by jiff ("Replace chrono with jiff"). `cargo audit` still warns about zvariant, zvariant_derive and zbus_names. Version 5 comes through eframe → accesskit (Linux screen readers) and goes away when egui moves to zbus 6. Version 4 is only in the lockfile (keyring's optional secret-service backend) and is never built. There are no vulnerabilities.
-18. **Command line for 0.2.0 (in progress).** The plan in `docs/plans/cli-0.2.0.md` was approved with the owner's decisions D1–D6 at its top. Tasks T1–T6 and the reviews are listed in its section 10.
+18. **Command line for 0.2.0.** Built (T1–T6, see the entries from 2026-12-21; plan in `docs/plans/cli-0.2.0.md`). Still open: the Codex code review and the Claude security review, Windows CI (shim tests, installer, PATH round trip), and the owner's manual checks in docs/checklist.md ("0.2.0 command line"). Nothing is pushed yet.
 11. **Repeat lookups for media ScreenScraper lacks.** Since "Scrape adds newly selected media to scraped games", Fill looks up a marked game again on every scrape while a selected media type is missing, even when ScreenScraper has none. Remember "none available" per game and media type if quota use matters.
 
 ---
+
+## 2026-12-21 · Claude · CLI T6: docs and 0.2.0 release notes
+
+The DVM Technical Writer (OpenCode, `opencode-go/gpt-6-luna`) failed twice before doing anything. Its model rejects the schema of the `paseo-memorise-write` `memory_write` tool ("… is not a 'regex'", probably the unescaped `[` in its character class). The other OpenCode models accept it. The owner asked me to write the docs instead.
+
+- **README:**
+  - version 0.2.0;
+  - the PATH option in the Windows install steps;
+  - "your settings stay" for the Linux uninstall;
+  - a new **Command line** section: the commands, where to find the binary on each system, settings and account, `--match`/`--member`, running while the app is open (online lock, exit 8), JSON, folders named like a command, the exit codes, and examples for scripts and agents.
+  - Flags and exit codes are copied from the real `--help` output.
+- **DESIGN.md:** the "Stopped · Another Retroloom scrape is running." status.
+- **docs/security.md:** a Command line section covering credentials, output, writes, the online lock, logs, the Windows shim and PATH, and dispatch.
+- **docs/architecture.md:** a Command line paragraph.
+- **docs/release-notes/0.2.0.md:** new, required by the Draft release workflow.
+- **docs/checklist.md:** a "0.2.0 command line" section, with automated items ticked and the CI and manual items open.
+- **Checks:** docs only, so I didn't rerun fmt, clippy or the tests. The last code check, at `cb20805`, passed 145 tests.
 
 ## 2026-12-21 · Claude · CLI T5: installer, CI checks and version 0.2.0
 

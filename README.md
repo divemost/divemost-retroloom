@@ -2,7 +2,7 @@
 
 **Scrape your retro handheld's game library from your computer.** Retroloom reads the ROM folders of a KNULLI card (or a copy of one), looks every game up on [ScreenScraper](https://www.screenscraper.fr), and writes names, descriptions, covers, screenshots and videos into each system's `gamelist.xml`. Everything lands next to the games, so the handheld shows it offline.
 
-Version 0.1.0 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
+Version 0.2.0 · Windows, macOS and Linux · [GPL-3.0-only](LICENSE)
 
 > **Early version.** It works on real libraries, but try it on a copy of your card first. Device compatibility and some ScreenScraper details are still being verified (see [Status](#status)).
 
@@ -39,7 +39,7 @@ Retroloom isn't code-signed yet, so each system warns you the first time. The st
 
 1. Run `Retroloom-<version>-Setup.exe`.
 2. If **Windows protected your PC** appears, choose **More info → Run anyway**. Windows checks a program it hasn't seen before, so the installer can take several seconds to appear.
-3. Click through the installer. It installs for your user only (no administrator rights needed) and adds a Start menu entry.
+3. Click through the installer. It installs for your user only (no administrator rights needed) and adds a Start menu entry. **Add Retroloom to PATH for the command line** is ticked by default; it lets you type `retroloom` in a terminal (see [Command line](#command-line)).
 4. Leave **Launch Retroloom** ticked on the last page and click **Finish**. Just before that page, setup shows **Preparing Retroloom...** for a few seconds while Windows checks the new program, so the first start itself is quick.
 
 To uninstall, use **Settings → Apps → Installed apps → Retroloom**.
@@ -59,7 +59,7 @@ You only need to do this once per version. To uninstall, drag Retroloom from App
 2. Install it for your user: `cd Retroloom-<version>-Linux-x86_64 && ./install.sh`. This adds Retroloom to your applications menu; no root needed.
 3. Start **Retroloom** from the menu, or run `~/.local/bin/retroloom`.
 
-You can also run `./retroloom` from the extracted folder without installing. Folder pickers use your desktop's file chooser portal (`xdg-desktop-portal`), and saved accounts use the system keyring (Secret Service, as in GNOME Keyring or KWallet); most desktops include both. To uninstall, run `./install.sh --uninstall`.
+You can also run `./retroloom` from the extracted folder without installing. Folder pickers use your desktop's file chooser portal (`xdg-desktop-portal`), and saved accounts use the system keyring (Secret Service, as in GNOME Keyring or KWallet); most desktops include both. To uninstall, run `./install.sh --uninstall`; your settings stay.
 
 ### Updating
 
@@ -131,6 +131,65 @@ If a game matches more than one result, or an archive holds several ROMs, the ga
 - **Gamelist backups.** Before a `gamelist.xml` is changed, the old one is copied to `Documents/Retroloom/Backup`. Each library folder gets its own subfolder, named after its whole path (for example `E_roms_gba`). The copy is saved first; if that fails, the gamelist isn't touched. To restore one, copy it back as `gamelist.xml`. A gamelist holds more than scraped data, such as play counts, favourites and your own edits, which is why the backups are worth keeping.
 - **Logs.** Each session's API log is saved to `Documents/Retroloom/Logs`. The log never contains passwords, URLs, file names or checksums.
 - **Settings → Library & theme → Backups and logs** changes either folder, opens it, and sets how many to keep (the last 3 by default).
+
+## Command line
+
+Retroloom also runs from a terminal, for scripts and AI agents. Running `retroloom` with no command, or with a folder, still opens the window.
+
+| Command | What it does | Online | Writes |
+| --- | --- | --- | --- |
+| `retroloom systems` | Lists the supported system folders. | no | no |
+| `retroloom scan <card>` | Shows what a scrape would do with your settings: per game, what's missing and whether it would be looked up. | no | no |
+| `retroloom account` | Checks the account saved in the app and shows its quotas. | 1 request | no |
+| `retroloom scrape <card> --dry-run` | Looks the games up and reports what would change, like **Preview changes**. `--show-xml` adds each proposed `gamelist.xml`. | yes | no |
+| `retroloom scrape <card> --yes` | Scrapes and writes, with the usual gamelist backups. | yes | yes |
+
+`scrape` needs exactly one of `--dry-run` or `--yes`; without either it stops before doing anything. `retroloom --help` and `retroloom <command> --help` list every option.
+
+**Where to find it**
+- **Windows:** with **Add Retroloom to PATH** ticked during setup, open a new terminal and type `retroloom`. Otherwise use the full path, `"%LOCALAPPDATA%\Programs\Retroloom\retroloom"`. The installer adds a small `retroloom.com` next to `retroloom.exe`, so output and exit codes reach cmd and PowerShell.
+- **macOS:** `/Applications/Retroloom.app/Contents/MacOS/retroloom`. For a shorter name: `ln -s /Applications/Retroloom.app/Contents/MacOS/retroloom ~/bin/retroloom` (or any folder on your PATH). The first online command may ask whether Retroloom may use its Keychain item.
+- **Linux:** `~/.local/bin/retroloom`, installed by `install.sh`.
+
+**Settings and account.** `scan` and `scrape` use the settings saved in the app (media, language, regions, policy, aliases, backup folder); flags such as `--media`, `--policy`, `--language` and `--system` change them for one run, and `--defaults` ignores them. The command line never changes the app's settings. It uses the ScreenScraper account saved in the app's keyring; there are no password options. Save the account in the app first.
+
+**Ambiguous games.** If a game matches several results, or an archive holds several ROMs, the run lists the choices. Run it again with `--match PATH=LABEL` or `--member PATH=MEMBER`, using a label exactly as reported.
+
+**While the app is open.** Commands work while the window is open, but only one scrape runs at a time, because two would double the request rate. A second one stops with exit code 8, and the app shows **Stopped · Another Retroloom scrape is running.** Rescan in the app after a command-line scrape to see the new data. Online commands save their API log as `cli-<time>.log` in the log folder.
+
+**JSON.** `--json` prints exactly one JSON document on stdout, errors included (`"ok": false` with an `error` object). Characters outside ASCII are escaped (`\u00e9`), so older PowerShell versions can't garble titles. Progress and messages go to stderr.
+
+**A folder named like a command.** A folder literally called `scan` (or `systems`, `account`, `scrape`, `help`) must be typed as `./scan` or as a full path.
+
+<details>
+<summary>Exit codes</summary>
+
+| Code | Meaning |
+| --- | --- |
+| 0 | OK |
+| 1 | Finished with problems (a game failed or needs a choice) |
+| 2 | Usage error |
+| 3 | Card or write error |
+| 4 | No usable saved account |
+| 5 | Account rejected |
+| 6 | Quota or rate limit stopped the run |
+| 7 | Network or provider error |
+| 8 | Busy: another Retroloom scrape or account check is running |
+| 9 | Saved settings unreadable (use `--defaults`) |
+| 70 | Internal error |
+| 130 | Cancelled with Ctrl+C |
+
+</details>
+
+**For scripts and AI agents**
+
+```sh
+retroloom scan /media/card --json                  # offline: what needs a lookup
+retroloom scrape /media/card --dry-run --json      # online: what would change, nothing written
+retroloom scrape /media/card --yes --json          # write, with backups
+```
+
+Ctrl+C stops a scrape cleanly: systems that were interrupted aren't written, and the exit code is 130.
 
 ## Supported systems
 

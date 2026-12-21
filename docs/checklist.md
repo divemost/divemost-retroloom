@@ -39,3 +39,17 @@
 - [x] Verify both resize directions, the right-edge reopen tab, toolbar hover, refresh animation and preview explanation on Linux. Remove the eject shortcut.
 - [x] Include an original clip in the gallery ZIP and a short test pattern in the decoder tests.
 - [ ] Verify sound on physical speakers, Windows display scaling and playback of real ScreenScraper MP4s.
+
+## 0.2.0 command line
+
+- [x] Dispatch keeps the window for no arguments, a folder and `-psn_…`; `--warm-up` is unchanged (unit tests).
+- [x] `systems`, `scan`, `account` and `scrape --dry-run`/`--yes` with JSON output, exit codes, settings, `--match`/`--member`, the online lock and Ctrl+C on Unix, against a mock provider (`tests/cli.rs`, `src/cli/tests.rs`).
+- [x] The real binary's `--version`, `--help`, `systems --json`, `scan --json` and usage errors (`tests/cli_bin.rs`).
+- [x] Output never contains credentials, `http`, `sspassword` or `devpassword` (tests).
+- [ ] Windows CI: `tests/shim.rs`, the installed `retroloom.com`, redirected `retroloom.exe` output, and the PATH task round trip (`windows.yml`).
+- [ ] Linux and macOS CI: `retroloom --version` and `systems --json` after install; Linux uninstall keeps `app.ron` (`unix.yml`).
+- [ ] Windows: `retroloom` in cmd and PowerShell (5.1 and 7), Windows Terminal, and with no arguments (window opens, prompt returns).
+- [ ] Windows: Ctrl+C during `retroloom scrape --dry-run` gives exit 130 and a clean prompt.
+- [ ] Windows: the PATH option ticked on a fresh install and on an upgrade from 0.1.0, and removed on uninstall.
+- [ ] macOS: the Keychain prompt on the first `retroloom account`.
+- [ ] Live, with the owner's account: `retroloom account`, then `scrape --dry-run --json` and `scrape --yes` on a copy of a card; check the backup and the `cli-*.log` content.

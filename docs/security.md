@@ -14,6 +14,16 @@ The log accepts static messages, classified HTTP data, numeric metrics and typed
 
 An OS file lock on an empty instance.lock in the application profile prevents duplicate launches. The file remains after shutdown. The OS releases the lock when the process exits, including after a crash. This covers builds using the same profile and lock protocol. Separate per-library write protection remains necessary.
 
+## Command line
+
+- **Credentials.** The command line uses only the account saved in the OS keyring (`Credentials::load`), the same as the window. There are no username or password options and no environment variables, so credentials never appear in arguments, shell history or child environments. Without a saved account, online commands exit with code 4. Headless Linux without a Secret Service can't run them.
+- **Output.** Text and JSON output contain local paths, titles and counts only: never credentials, the username, media URLs or query strings. `-v` prints only the sanitized API log entries. Tests check every captured output for credential strings, `http`, `sspassword` and `devpassword`.
+- **Writes.** Only `scrape --yes` writes, through the same exporter, locks, stale check and backups as the window. `--dry-run`, `scan`, `systems` and `account` write nothing to the card. No option chooses a write location; `--game`, `--match` and `--member` are only compared with discovered paths, never opened. The command line reads the app's `app.ron` and never writes it.
+- **Online lock.** ScreenScraper pacing is per process, so `account`, `scrape` and the app's scrape share a nonblocking OS lock on `online.lock` in the settings folder. A second online job stops instead of doubling the request rate (exit 8 on the command line).
+- **Logs.** Online commands write `cli-<time>.log` in the log folder, with the same content rules as `retroloom-*.log`, and prune only `cli-*.log`. The window's pruning never deletes them and they never rotate the window's logs away.
+- **Windows shim and PATH.** `retroloom.com` (standard library only) starts only the `retroloom.exe` in its own folder, never one found on PATH or in the working folder, and passes its arguments and exit code through. The optional installer task adds the install folder to `HKCU\Environment\Path` only (no admin rights) and removes exactly that entry on uninstall.
+- **Dispatch.** Only an exact command name or an option as the first argument selects the command line; anything else is a folder for the window, as before. The command line runs before the single-instance lock and starts no window or dialog.
+
 ## Untrusted data and local storage
 
 - ROM inputs are read only. The supported workflow scans regular files, checks path components for links or Windows reparse points, and never opens archive member names as file paths. Hashes serve identification. Existing media is compared byte-for-byte before reuse.
