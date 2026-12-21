@@ -5,6 +5,17 @@ edition = "2024"
 license = "GPL-3.0-only"
 default-run = "retroloom"
 
+# The desktop app and the Windows console shim, installed as `retroloom.com`
+# (docs/plans/cli-0.2.0.md, section 2). One package builds both, and
+# `default-run` keeps `cargo run` starting the app.
+[[bin]]
+name = "retroloom"
+path = "src/main.rs"
+
+[[bin]]
+name = "retroloom-shim"
+path = "src/bin/retroloom-shim.rs"
+
 [dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }
@@ -41,8 +52,16 @@ sevenz-rust2 = {version = "0.28", default-features = false, features = ["compres
 debug = 0
 
 [target.'cfg(windows)'.dependencies]
-# Already in the tree through winit; used to log how long startup took.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+# Already in the tree through winit; used to log how long startup took, and to
+# attach the parent console in the command-line branch. `CreateFileW` (for
+# CONIN$/CONOUT$) also needs `Win32_Security` in windows-sys 0.61.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

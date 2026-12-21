@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod artwork;
 mod browser;
+#[cfg(windows)]
+mod console;
 mod icons;
 mod inspector;
 mod instance;
@@ -1455,7 +1457,10 @@ fn main() -> eframe::Result {
             }
         }
         retroloom::dispatch::Mode::Cli => {
-            // T3 adds `#[cfg(windows)] console::attach()` here, before any output.
+            // Before any output: a GUI-subsystem process has no console of its
+            // own, so borrow the parent's, keeping redirected handles working.
+            #[cfg(windows)]
+            console::attach();
             let settings_dir = eframe::storage_dir("Retroloom");
             let env = retroloom::cli::Env::stdio(settings_dir);
             std::process::exit(retroloom::cli::run(args, &env));
