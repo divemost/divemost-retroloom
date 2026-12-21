@@ -1,7 +1,9 @@
 //! Where Retroloom keeps its own files (gamelist backups and saved logs) and how
 //! many of each it keeps.
+use crate::engine::Options;
 use std::{
-    fs, io,
+    fs::{self, File, TryLockError},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -30,6 +32,46 @@ pub fn default_folder(name: &str) -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("Retroloom")
         .join(name)
+}
+
+/// Where gamelist backups go: the folder chosen in settings, or
+/// Documents/Retroloom/Backup.
+pub fn backup_folder(options: &Options) -> PathBuf {
+    let dir = &options.backup_dir;
+    if dir.as_os_str().is_empty() {
+        default_folder("Backup")
+    } else {
+        dir.clone()
+    }
+}
+
+/// Where the API log goes: the folder chosen in settings, or
+/// Documents/Retroloom/Logs.
+pub fn log_folder(dir: &Path) -> PathBuf {
+    if dir.as_os_str().is_empty() {
+        default_folder("Logs")
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// Tries to lock the file `dir/name` without waiting: `Some(handle)` when this
+/// process holds the lock, `None` when another one does. The file is kept in
+/// place; the OS releases the lock even after an abnormal exit. Deleting it
+/// would let another process lock a different file under the same name.
+pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<File>> {
+    fs::create_dir_all(dir)?;
+    let handle = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join(name))?;
+    match handle.try_lock() {
+        Ok(()) => Ok(Some(handle)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// Deletes the oldest regular files named `<prefix>…<suffix>` in `folder` until
@@ -126,6 +168,22 @@ mod tests {
         prune(d.path(), "gamelist-", ".xml", Keep(0)).unwrap();
         assert!(d.path().join("gamelist-5.xml").is_file());
         assert!(!d.path().join("gamelist-4.xml").exists());
+    }
+
+    #[test]
+    fn try_lock_is_per_name_and_keeps_the_lock_file_in_place() {
+        let d = tempfile::tempdir().unwrap();
+        // A missing folder is created, as for the settings directory.
+        let fresh = d.path().join("settings");
+        let first = try_lock(&fresh, "a.lock").unwrap().unwrap();
+        assert!(try_lock(&fresh, "a.lock").unwrap().is_none());
+        // A different name is a different lock.
+        let other = try_lock(&fresh, "b.lock").unwrap();
+        assert!(other.is_some());
+        drop(first);
+        assert!(try_lock(&fresh, "a.lock").unwrap().is_some());
+        // The lock files stay behind, so a later process opens the same ones.
+        assert!(fresh.join("a.lock").is_file() && fresh.join("b.lock").is_file());
     }
 
     #[test]

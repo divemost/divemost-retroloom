@@ -16,8 +16,8 @@ use eframe::egui::*;
 use library_view::Field;
 use retroloom::{
     engine::{self, Control, Event, Options, Policy, ScreenScraper},
-    gamelist, media,
-    metadata::MediaKind,
+    library, media,
+    metadata::{LANGUAGES, MediaKind},
     roms::{self, Rom},
     screenscraper::{Client, Credentials, built_in_developer},
     storage::{self, Keep},
@@ -81,30 +81,6 @@ const HEAL_SLACK: f32 = 2.;
 /// Points left free at a monitor's edge when a healed window is clamped to
 /// fit, so the taskbar and shell bars stay uncovered.
 const HEAL_MARGIN: f32 = 48.;
-
-/// Languages offered for names, descriptions and genres, as ScreenScraper's
-/// two-letter `langue` codes. Text missing in the chosen language falls back
-/// to English.
-const LANGUAGES: [(&str, &str); 18] = [
-    ("en", "English"),
-    ("fr", "French"),
-    ("de", "German"),
-    ("es", "Spanish"),
-    ("it", "Italian"),
-    ("pt", "Portuguese"),
-    ("nl", "Dutch"),
-    ("sv", "Swedish"),
-    ("da", "Danish"),
-    ("no", "Norwegian"),
-    ("fi", "Finnish"),
-    ("pl", "Polish"),
-    ("hu", "Hungarian"),
-    ("tr", "Turkish"),
-    ("ru", "Russian"),
-    ("ja", "Japanese"),
-    ("ko", "Korean"),
-    ("zh", "Chinese"),
-];
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -246,51 +222,18 @@ struct ViewKey {
     sort: Field,
     descending: bool,
 }
-fn library(
-    mut root: PathBuf,
-    aliases: String,
-    ctl: &Control,
-) -> Result<(PathBuf, Vec<Row>), String> {
-    if root.join("roms").is_dir() {
-        root.push("roms")
-    }
-    let mut map = BTreeMap::new();
-    for pair in aliases.split(',').filter(|v| !v.trim().is_empty()) {
-        let (a, b) = pair
-            .split_once('=')
-            .ok_or("Use folder=system for aliases")?;
-        map.insert(a.trim().to_lowercase(), b.trim().to_lowercase());
-    }
-    let roms = roms::discover(&root, &map, &ctl.stop).map_err(|e| e.to_string())?;
-    let mut rows = Vec::new();
-    let mut last = PathBuf::new();
-    let mut index = gamelist::Index::new();
-    for rom in roms {
-        roms::check_cancel(&ctl.stop).map_err(|e| e.to_string())?;
-        // `discover` just checked these paths, so skip the per-file checks here.
-        let (dir, key) = engine::locate(&root, &rom).map_err(|e| e.to_string())?;
-        if dir != last {
-            let folder = dir.file_name().and_then(|f| f.to_str());
-            index = gamelist::read(&dir)
-                .and_then(|v| {
-                    v.as_deref()
-                        .map(|xml| gamelist::index_in(xml, folder))
-                        .transpose()
-                })
-                .map_err(|e| format!("{} · {e}", dir.display()))?
-                .unwrap_or_default();
-            last = dir.clone();
-        }
-        let meta = index.remove(&key).unwrap_or_default();
-        let title = meta.get("name").cloned().unwrap_or_default();
-        rows.push(Row {
-            rom,
-            filename: key[2..].to_string(),
-            title,
-            meta,
+fn library(root: PathBuf, aliases: String, ctl: &Control) -> Result<(PathBuf, Vec<Row>), String> {
+    let (root, games) = library::read(&root, &aliases, &ctl.stop).map_err(|e| e.to_string())?;
+    let rows = games
+        .into_iter()
+        .map(|game| Row {
+            filename: game.key[2..].to_string(),
+            title: game.meta.get("name").cloned().unwrap_or_default(),
+            rom: game.rom,
+            meta: game.meta,
             ticked: false,
-        });
-    }
+        })
+        .collect();
     Ok((root, rows))
 }
 
@@ -480,7 +423,7 @@ impl Desktop {
             self.prefs.options.clone()
         };
         opt.preview = preview;
-        opt.backup_dir = self.backup_folder();
+        opt.backup_dir = storage::backup_folder(&self.prefs.options);
         let aliases = self.prefs.aliases.clone();
         self.start("Checking ScreenScraper account…", move |tx, ctl| {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -614,24 +557,11 @@ impl Desktop {
         }
     }
 
-    /// The chosen backup folder, or Documents/Retroloom/Backup.
+    /// The chosen backup folder, or Documents/Retroloom/Backup. A thin wrapper
+    /// over [`storage::backup_folder`], kept because the Game details cover
+    /// import (inspector.rs) calls it.
     fn backup_folder(&self) -> PathBuf {
-        let dir = &self.prefs.options.backup_dir;
-        if dir.as_os_str().is_empty() {
-            storage::default_folder("Backup")
-        } else {
-            dir.clone()
-        }
-    }
-
-    /// The chosen log folder, or Documents/Retroloom/Logs.
-    fn log_folder(&self) -> PathBuf {
-        let dir = &self.prefs.log_dir;
-        if dir.as_os_str().is_empty() {
-            storage::default_folder("Logs")
-        } else {
-            dir.clone()
-        }
+        storage::backup_folder(&self.prefs.options)
     }
 
     /// Starts this session's log file in the log folder and drops the oldest
@@ -639,7 +569,7 @@ impl Desktop {
     /// Saving logs is best effort: a folder that can't be written leaves the log
     /// in memory only, with a warning in the log itself.
     fn start_log_file(&mut self) {
-        let folder = self.log_folder();
+        let folder = storage::log_folder(&self.prefs.log_dir);
         let name = format!("retroloom-{}.log", retroloom::api_log::file_stamp());
         let file =
             std::fs::create_dir_all(&folder).and_then(|_| std::fs::File::create(folder.join(name)));
@@ -1058,7 +988,7 @@ impl Desktop {
     }
     fn storage_settings(&mut self, ui: &mut Ui) {
         ui.heading("Backups and logs");
-        let backups = self.backup_folder();
+        let backups = storage::backup_folder(&self.prefs.options);
         let (_, problem) = folder_setting(
             ui,
             "Gamelist backups",
@@ -1072,14 +1002,14 @@ impl Desktop {
         );
         ui.weak("A gamelist also holds play counts, favorites and your own edits, which a new scrape can't bring back.");
         ui.add_space(6.);
-        let logs = self.log_folder();
+        let logs = storage::log_folder(&self.prefs.log_dir);
         let (moved, problem2) = folder_setting(ui, "API logs", &logs, &mut self.prefs.log_dir);
         if moved {
             self.start_log_file();
         }
         if keep_setting(ui, "logs", &mut self.prefs.keep_logs) {
             let _ = storage::prune(
-                &self.log_folder(),
+                &storage::log_folder(&self.prefs.log_dir),
                 "retroloom-",
                 ".log",
                 self.prefs.keep_logs,

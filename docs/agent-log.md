@@ -34,6 +34,21 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI T1: library refactors
+
+Task T1 of `docs/plans/cli-0.2.0.md`, done by the DVM Implementation Engineer (OpenCode, `opencode-go/glm-5.3`, build) and reviewed by me. Nothing changes in the app.
+
+- **`engine::plan`** returns `Plan { LookUp, Skip(&'static str), Shadowed }` and replaces the private `skip`. The policy skip reasons moved into it byte for byte, and `run` uses it, so a later `scan` can't disagree with a scrape.
+- **`screenscraper::Client::account`** returns `AccountInfo` (five `Option<u64>` quota numbers) from the same single `ssuserInfos` request. `authenticate` wraps it and logs as before.
+- **Moved into the library:**
+  - `storage::try_lock(dir, name)`, which `instance::acquire` now uses;
+  - `storage::backup_folder(&Options)` and `storage::log_folder(&Path)`;
+  - `metadata::LANGUAGES`;
+  - the new `library::read` with `LibraryGame` and `ReadError`, whose messages are identical to before.
+  - `Desktop::backup_folder` stays as a one-line wrapper, because `inspector.rs` calls it.
+- **Files:** `src/engine.rs`, `src/screenscraper.rs`, `src/storage.rs`, `src/metadata.rs`, `src/library.rs` (new), `src/lib.rs`, `src/main.rs`, `src/instance.rs`.
+- **Checks** (rerun by me): `cargo fmt --check` OK, `cargo clippy --offline --locked --all-targets -- -D warnings` OK, `cargo test --offline --locked --all-targets` 114 passed (50 + 33 + 18 + 4 + 8 + 1). That's the 111 existing tests plus 3 new ones for `plan`, `AccountInfo` and `try_lock`.
+
 ## 2026-12-21 · Claude · Plan the 0.2.0 command line; keep Linux settings on uninstall
 
 - **CLI plan:** the owner wants subcommands of `retroloom` itself, with a `retroloom.com` shim on Windows. The DVM Software Architect (Claude Code, `claude-opus-5-5`, plan) wrote the plan, now saved as `docs/plans/cli-0.2.0.md`. The owner chose:

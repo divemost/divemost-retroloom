@@ -150,6 +150,37 @@ fn number(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_str()?.parse().ok())
 }
 
+/// Quota numbers ScreenScraper reports for the signed-in account. A number
+/// the `ssuser` response doesn't carry, or that isn't a plain count, is
+/// `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AccountInfo {
+    /// Lookups made today.
+    pub requests_today: Option<u64>,
+    /// Lookups allowed per day.
+    pub requests_per_day: Option<u64>,
+    /// Lookups made today for ROMs ScreenScraper doesn't recognise.
+    pub unrecognised_today: Option<u64>,
+    /// Lookups allowed per day for unrecognised ROMs.
+    pub unrecognised_per_day: Option<u64>,
+    /// Lookups allowed per minute.
+    pub requests_per_minute: Option<u64>,
+}
+
+impl AccountInfo {
+    /// From one `response.ssuser` object, whose numbers may be strings or
+    /// numbers.
+    fn parse(user: &Value) -> Self {
+        Self {
+            requests_today: number(&user["requeststoday"]),
+            requests_per_day: number(&user["maxrequestsperday"]),
+            unrecognised_today: number(&user["requestskotoday"]),
+            unrecognised_per_day: number(&user["maxrequestskoperday"]),
+            requests_per_minute: number(&user["maxrequestspermin"]),
+        }
+    }
+}
+
 impl Client {
     pub fn new() -> Result<Self, ApiError> {
         Self::with_log(ApiLog::default())
@@ -300,28 +331,37 @@ impl Client {
         Err(ApiError::Transport)
     }
 
-    pub async fn authenticate(&self, c: &Credentials) -> Result<(), ApiError> {
-        let result = self.check_account(c).await;
-        match &result {
-            Ok(()) => self.log.note("Account verified."),
-            Err(e) => self.log.failure(e),
-        }
-        result
-    }
-    async fn check_account(&self, c: &Credentials) -> Result<(), ApiError> {
+    /// The signed-in account's quota numbers, from the same single
+    /// `ssuserInfos` request `authenticate` makes. A number the response
+    /// doesn't carry is `None`.
+    pub async fn account(&self, c: &Credentials) -> Result<AccountInfo, ApiError> {
         let data = self.request(c, "ssuserInfos", &[]).await?;
-        if data
-            .pointer("/response/ssuser/id")
+        let user = data
+            .pointer("/response/ssuser")
+            .ok_or(ApiError::InvalidResponse(
+                "Missing account ID in response.ssuser.",
+            ))?;
+        if user
+            .get("id")
             .and_then(Value::as_str)
             .ok_or(ApiError::InvalidResponse(
                 "Missing account ID in response.ssuser.",
             ))?
             .eq_ignore_ascii_case(&c.username)
         {
-            Ok(())
+            Ok(AccountInfo::parse(user))
         } else {
             Err(ApiError::Authentication)
         }
+    }
+
+    pub async fn authenticate(&self, c: &Credentials) -> Result<(), ApiError> {
+        let result = self.account(c).await.map(|_| ());
+        match &result {
+            Ok(()) => self.log.note("Account verified."),
+            Err(e) => self.log.failure(e),
+        }
+        result
     }
 
     pub async fn find(
@@ -471,6 +511,39 @@ mod quota_tests {
                 .snapshot()
                 .iter()
                 .any(|e| e.text.contains("unrecognised ROMs"))
+        );
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    #[test]
+    fn account_info_parses_strings_numbers_and_missing_fields() {
+        let user = serde_json::json!({
+            "requeststoday": "49",
+            "maxrequestsperday": 50,
+            "requestskotoday": 3,
+            "maxrequestskoperday": "8",
+            "maxrequestspermin": 40,
+        });
+        assert_eq!(
+            AccountInfo::parse(&user),
+            AccountInfo {
+                requests_today: Some(49),
+                requests_per_day: Some(50),
+                unrecognised_today: Some(3),
+                unrecognised_per_day: Some(8),
+                requests_per_minute: Some(40),
+            }
+        );
+        // Fields the response doesn't carry, or that aren't counts, stay None.
+        let partial = serde_json::json!({"requeststoday": "", "maxrequestspermin": "many"});
+        assert_eq!(AccountInfo::parse(&partial), AccountInfo::default());
+        assert_eq!(
+            AccountInfo::parse(&serde_json::json!({})),
+            AccountInfo::default()
         );
     }
 }

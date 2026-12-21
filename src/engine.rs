@@ -769,26 +769,34 @@ impl<P: Provider, F: FnMut(Event)> Batch<'_, P, F> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Skip {
-    /// Listed under a path that can't be matched; scraping would duplicate it.
+/// What a scrape would do with one game, decided from the local files before
+/// any provider lookup.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Plan {
+    /// The game needs a provider lookup.
+    LookUp,
+    /// The game needs no lookup, carrying the reason a run reports for it.
+    Skip(&'static str),
+    /// Listed under a path Retroloom can't match; scraping would duplicate it.
     Shadowed,
-    Policy,
 }
 
-fn skip(
+/// The decision `run` makes for one game and, when it needs no lookup, the
+/// exact reason a run reports. `run` uses this, so reporting the decision on
+/// its own can't drift from acting on it.
+pub fn plan(
     settings: &Options,
     dir: &Path,
     existing: Option<&HashMap<String, String>>,
     unresolved: &[String],
     key: &str,
-    marker: &str,
-) -> Option<Skip> {
+) -> Plan {
+    let marker = format!("scrap:{}", export::SCRAPER);
     if existing.is_none() && unresolved.iter().any(|p| gamelist::shadows(p, key)) {
-        return Some(Skip::Shadowed);
+        return Plan::Shadowed;
     }
     if settings.policy == Policy::Fill && !broken_media(dir, existing).is_empty() {
-        return None;
+        return Plan::LookUp;
     }
     // Fill skips a game once its metadata is done and every selected media type
     // is linked. A ScreenScraper marker (written by Retroloom or by
@@ -798,7 +806,7 @@ fn skip(
         // Developer, publisher and players are often absent on ScreenScraper.
         // Requiring them would query those games again on every Fill run.
         let metadata_done = settings.media_only
-            || fields.contains_key(marker)
+            || fields.contains_key(&marker)
             || ["name", "desc"]
                 .iter()
                 .all(|tag| fields.get(*tag).is_some_and(|v| !v.is_empty()));
@@ -809,10 +817,31 @@ fn skip(
                     .is_some_and(|path| contained(dir, path))
             })
     });
-    ((existing.is_some() && settings.policy == Policy::Skip)
+    if (existing.is_some() && settings.policy == Policy::Skip)
         || (settings.policy == Policy::Fill && done)
-        || (settings.media_only && !settings.repair_cover && existing.is_none()))
-    .then_some(Skip::Policy)
+        || (settings.media_only && !settings.repair_cover && existing.is_none())
+    {
+        return Plan::Skip(reason(settings, existing, &marker));
+    }
+    Plan::LookUp
+}
+
+/// The text a run reports for a game skipped by policy. Kept beside the
+/// decision it explains, so the reason can't drift from it.
+fn reason(
+    settings: &Options,
+    existing: Option<&HashMap<String, String>>,
+    marker: &str,
+) -> &'static str {
+    if existing.is_none() {
+        "Skipped because media-only mode needs a listed game."
+    } else if settings.policy == Policy::Skip {
+        "Skipped because Skip listed is enabled."
+    } else if !settings.media_only && existing.is_some_and(|f| f.contains_key(marker)) {
+        "Skipped because this game already has a scrape marker. Use Refresh metadata to update it."
+    } else {
+        "Skipped because the requested fields are already present."
+    }
 }
 
 pub async fn run(
@@ -844,13 +873,14 @@ pub async fn run(
         let folder = dir.file_name().and_then(|f| f.to_str());
         let (index, unresolved) = gamelist::survey(xml, folder)?;
         let mut entries = Vec::new();
-        let marker = format!("scrap:{}", export::SCRAPER);
         // Decide up front which games need a lookup, so the next one can be hashed early.
-        let skips: Vec<Option<Skip>> = items
+        let skips: Vec<Plan> = items
             .iter()
-            .map(|(_, key)| skip(settings, &dir, index.get(key), &unresolved, key, &marker))
+            .map(|(_, key)| plan(settings, &dir, index.get(key), &unresolved, key))
             .collect();
-        let mut upcoming = (0..items.len()).filter(|&k| skips[k].is_none()).peekable();
+        let mut upcoming = (0..items.len())
+            .filter(|&k| skips[k] == Plan::LookUp)
+            .peekable();
         let mut next: Option<(usize, Prefetch)> = None;
         for (k, (rom, key)) in items.iter().enumerate() {
             control.wait().await;
@@ -864,34 +894,28 @@ pub async fn run(
                 crate::screenscraper::system_id(&rom.system),
             );
             let existing = index.get(key);
-            if skips[k] == Some(Skip::Shadowed) {
-                control.log.warning(
-                    "Listed under a path Retroloom can't match. Skipped to avoid a duplicate.",
-                );
-                summary.skipped += 1;
-                (batch.send)(Event::Progress(
-                    rom.path.clone(),
-                    "Skipped · listed in gamelist.xml under a path Retroloom can't match".into(),
-                ));
-                (batch.send)(Event::Skipped(rom.path.clone(), true));
-                continue;
-            }
-            if skips[k] == Some(Skip::Policy) {
-                let reason = if existing.is_none() {
-                    "Skipped because media-only mode needs a listed game."
-                } else if settings.policy == Policy::Skip {
-                    "Skipped because Skip listed is enabled."
-                } else if !settings.media_only && existing.is_some_and(|f| f.contains_key(&marker))
-                {
-                    "Skipped because this game already has a scrape marker. Use Refresh metadata to update it."
-                } else {
-                    "Skipped because the requested fields are already present."
-                };
-                control.log.note(reason);
-                summary.skipped += 1;
-                (batch.send)(Event::Progress(rom.path.clone(), reason.into()));
-                (batch.send)(Event::Skipped(rom.path.clone(), false));
-                continue;
+            match skips[k] {
+                Plan::Shadowed => {
+                    control.log.warning(
+                        "Listed under a path Retroloom can't match. Skipped to avoid a duplicate.",
+                    );
+                    summary.skipped += 1;
+                    (batch.send)(Event::Progress(
+                        rom.path.clone(),
+                        "Skipped · listed in gamelist.xml under a path Retroloom can't match"
+                            .into(),
+                    ));
+                    (batch.send)(Event::Skipped(rom.path.clone(), true));
+                    continue;
+                }
+                Plan::Skip(reason) => {
+                    control.log.note(reason);
+                    summary.skipped += 1;
+                    (batch.send)(Event::Progress(rom.path.clone(), reason.into()));
+                    (batch.send)(Event::Skipped(rom.path.clone(), false));
+                    continue;
+                }
+                Plan::LookUp => {}
             }
             let local = match next.take() {
                 Some((n, prefetch)) if n == k => prefetch,
@@ -989,4 +1013,128 @@ pub async fn run(
     }
     summary.cancelled = control.stopped();
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(tag, value)| ((*tag).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn plan_decides_and_reports_what_a_run_reports() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("gba");
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        for name in ["a-image.png", "a-thumb.png", "a-marquee.png"] {
+            std::fs::write(dir.join("images").join(name), b"png").unwrap();
+        }
+        let key = "./a.gba";
+        // Complete for the default media types: metadata done, and every
+        // selected media type linked to a file on disk.
+        let complete = fields(&[
+            ("name", "Mine"),
+            ("desc", "Story"),
+            ("scrap:ScreenScraper", "20240101T000000"),
+            ("image", "./images/a-image.png"),
+            ("thumbnail", "./images/a-thumb.png"),
+            ("marquee", "./images/a-marquee.png"),
+        ]);
+        let media_only = Options {
+            media_only: true,
+            ..Options::default()
+        };
+        let unresolved = vec!["E:\\old\\a.gba".to_owned()];
+
+        // Unlisted games are looked up, unless a gamelist entry that can't be
+        // matched already lists them.
+        assert_eq!(
+            plan(&Options::default(), &dir, None, &[], key),
+            Plan::LookUp
+        );
+        assert_eq!(
+            plan(&Options::default(), &dir, None, &unresolved, key),
+            Plan::Shadowed
+        );
+
+        // Media-only runs need a listed game, except a cover repair.
+        assert_eq!(
+            plan(&media_only, &dir, None, &[], key),
+            Plan::Skip("Skipped because media-only mode needs a listed game.")
+        );
+        assert_eq!(
+            plan(
+                &Options {
+                    repair_cover: true,
+                    ..media_only.clone()
+                },
+                &dir,
+                None,
+                &[],
+                key
+            ),
+            Plan::LookUp
+        );
+
+        // Skip listed skips any listed game.
+        assert_eq!(
+            plan(
+                &Options {
+                    policy: Policy::Skip,
+                    ..Options::default()
+                },
+                &dir,
+                Some(&complete),
+                &[],
+                key
+            ),
+            Plan::Skip("Skipped because Skip listed is enabled.")
+        );
+
+        // Fill skips complete games: by marker first, then by present fields.
+        assert_eq!(
+            plan(&Options::default(), &dir, Some(&complete), &[], key),
+            Plan::Skip(
+                "Skipped because this game already has a scrape marker. Use Refresh metadata to update it."
+            )
+        );
+        let mut unmarked = complete.clone();
+        unmarked.remove("scrap:ScreenScraper");
+        assert_eq!(
+            plan(&Options::default(), &dir, Some(&unmarked), &[], key),
+            Plan::Skip("Skipped because the requested fields are already present.")
+        );
+        // Media-only runs never report the marker reason.
+        assert_eq!(
+            plan(&media_only, &dir, Some(&complete), &[], key),
+            Plan::Skip("Skipped because the requested fields are already present.")
+        );
+
+        // Incomplete metadata is looked up, and so is a selected media type
+        // whose file is gone.
+        let mut no_desc = unmarked.clone();
+        no_desc.remove("desc");
+        assert_eq!(
+            plan(&Options::default(), &dir, Some(&no_desc), &[], key),
+            Plan::LookUp
+        );
+        let mut broken_thumb = complete.clone();
+        broken_thumb.insert("thumbnail".into(), "./images/gone.png".into());
+        assert_eq!(
+            plan(&Options::default(), &dir, Some(&broken_thumb), &[], key),
+            Plan::LookUp
+        );
+        // Fill restores any referenced media whose file is gone, selected or not.
+        let mut broken_video = complete.clone();
+        broken_video.insert("video".into(), "./videos/gone.mp4".into());
+        assert_eq!(
+            plan(&Options::default(), &dir, Some(&broken_video), &[], key),
+            Plan::LookUp
+        );
+    }
 }

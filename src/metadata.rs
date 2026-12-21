@@ -1,5 +1,29 @@
 use serde_json::Value;
 
+/// Languages offered for names, descriptions and genres, as ScreenScraper's
+/// two-letter `langue` codes. Text missing in the chosen language falls back
+/// to English.
+pub const LANGUAGES: [(&str, &str); 18] = [
+    ("en", "English"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("no", "Norwegian"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("hu", "Hungarian"),
+    ("tr", "Turkish"),
+    ("ru", "Russian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh", "Chinese"),
+];
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct GameMetadata {
     pub name: Option<String>,
