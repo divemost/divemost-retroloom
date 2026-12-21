@@ -34,6 +34,22 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI T3 and T4: Windows shim, console and tests
+
+Tasks T3 and T4 of `docs/plans/cli-0.2.0.md`, reviewed by me.
+
+- **T3** (DVM Implementation Engineer, OpenCode `opencode-go/glm-5.3`):
+  - `src/console.rs` (Windows, CLI branch only): it keeps any valid inherited std handle, then `AttachConsole(ATTACH_PARENT_PROCESS)` and opens `CONOUT$`/`CONIN$` for slots that had none.
+  - `src/bin/retroloom-shim.rs`: standard library only. It starts only the `retroloom.exe` next to it: detached for a window launch, waited on otherwise, with the exit code passed back (70 if the exe is missing). It ignores Ctrl+C itself, so `retroloom.exe` handles it.
+  - `Cargo.toml`: explicit `[[bin]]` entries for `retroloom` and `retroloom-shim`, plus windows-sys features `Win32_System_Console`, `Win32_Storage_FileSystem` and `Win32_Security` (needed for `CreateFileW` in 0.61). `Cargo.lock` is unchanged.
+- **T4** (DVM Test Engineer, OpenCode `opencode-go/deepseek-v4.1-flash`):
+  - `tests/cli.rs` (10 tests): library API with a mock provider, fake credentials and a temporary settings folder.
+  - `tests/cli_bin.rs` (7 tests): the real binary, with a temporary HOME and `--defaults`.
+  - `tests/shim.rs` (3 tests, Windows only): output and exit-code forwarding, spaces, quotes and non-ASCII arguments, and a lone shim exiting 70.
+  - The Ctrl+C test raises SIGINT, so it runs on Unix only. Windows Ctrl+C stays a manual check.
+- **Not verified here:** every `--target x86_64-pc-windows-gnu` command stops offline, because `jiff-tzdb` 1.0.0 (a Windows-only dependency of jiff) isn't in this machine's crate cache. T3 cross-checked the Windows code in a scratch crate instead (clippy clean; it links). The gnu shim is 1.23 MB, about the size of a std hello-world for gnu; the msvc build in CI should be smaller. Windows CI has to compile `console.rs` and run `tests/shim.rs`. A real console, PowerShell and Ctrl+C need the owner's PC.
+- **Checks** (Linux, rerun by me): `cargo fmt --check` OK, clippy `-D warnings` OK, `cargo test --offline --locked --all-targets` 145 passed (63 + 34 + 0 + 10 + 7 + 18 + 4 + 8 + 0 + 1).
+
 ## 2026-12-21 · Claude · CLI T2: commands and dispatch
 
 Task T2 of `docs/plans/cli-0.2.0.md`, done by the DVM Senior Implementation Engineer (OpenCode, `opencode-go/kimi-k3.1-pro`, build, high) and reviewed by me.
