@@ -55,6 +55,9 @@ jobs:
           sh "$dir/install.sh"
           test -x "$HOME/.local/share/retroloom/retroloom"
           grep -q "^Exec=$HOME/.local/share/retroloom/retroloom$" "$HOME/.local/share/applications/retroloom.desktop"
+          # The CLI needs no display. Offline commands only.
+          "$HOME/.local/bin/retroloom" --version
+          "$HOME/.local/bin/retroloom" systems --json | python3 -m json.tool
           # Still running after 20 s (timeout's 124) and a Startup line logged means a frame was drawn.
           status=0
           xvfb-run -a timeout 20 "$HOME/.local/bin/retroloom" || status=$?
@@ -63,8 +66,13 @@ jobs:
           cat "$log"
           if [ "$status" -ne 124 ]; then echo "::error::Retroloom exited with $status"; exit 1; fi
           grep -q "Startup" "$log"
+          # Settings that existed before uninstalling stay (see 127bd9b).
+          export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+          mkdir -p "$XDG_DATA_HOME/retroloom"
+          echo 'preferences: {}' > "$XDG_DATA_HOME/retroloom/app.ron"
           sh "$dir/install.sh" --uninstall
           test ! -e "$HOME/.local/bin/retroloom"
+          test "$(cat "$XDG_DATA_HOME/retroloom/app.ron")" = 'preferences: {}'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Retroloom-Linux-x86_64
@@ -145,6 +153,9 @@ jobs:
       - name: Start the app
         shell: bash
         run: |
+          # The CLI needs no display and starts no Dock icon (offline commands only).
+          dist/Retroloom.app/Contents/MacOS/retroloom --version
+          dist/Retroloom.app/Contents/MacOS/retroloom systems --json | python3 -m json.tool
           dist/Retroloom.app/Contents/MacOS/retroloom &
           pid=$!
           sleep 20

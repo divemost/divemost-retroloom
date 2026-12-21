@@ -34,6 +34,30 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI T5: installer, CI checks and version 0.2.0
+
+Task T5 of `docs/plans/cli-0.2.0.md`, done by the DVM Release Manager (OpenCode, `opencode-go/glm-5.3-flash`, build, low) and reviewed by me.
+
+- **Version 0.2.0** in `Cargo.toml`, the root entry of `Cargo.lock`, `packaging/retroloom.iss` (VersionInfoVersion `0.2.0.1000`, `Retroloom-0.2.0-Setup`) and the bug form placeholder. The README version line is left for the docs task.
+- **Installer:**
+  - installs `retroloom-shim.exe` as `{app}\retroloom.com`, with a second hidden `--warm-up` run ("Preparing the command line...");
+  - adds the task "Add Retroloom to PATH for the command line" (D1), with `ChangesEnvironment=yes`;
+  - its `[Code]` appends `{app}` to `HKCU\Environment\Path` (`RegWriteExpandStringValue`, so `%…%` entries survive) and removes exactly that entry on uninstall.
+- **My review fixes in `[Code]`/`[Tasks]`:**
+  - dropped `checkedonce`, which would have left the task unticked for everyone upgrading from 0.1.0. `UsePreviousTasks` keeps each user's choice on later upgrades;
+  - entries are compared without case (`Uppercase`/`CompareText`), as Windows does;
+  - an empty Path after removal deletes the value instead of writing an empty one.
+- **windows.yml** (inside the existing install/uninstall step):
+  - checks the shim exists, prints its size and matches its hash;
+  - `retroloom.com --version` matches the Cargo version, `systems --json` parses, `scrape $env:TEMP` gives exit 2;
+  - `retroloom.exe systems --json` with redirected stdout gives JSON and exit 0;
+  - install with `/MERGETASKS="addtopath"` puts the folder on the user Path, uninstall removes the shim and the Path entry, and the other entries are unchanged.
+- **unix.yml:**
+  - Linux: `retroloom --version` and `systems --json` after install, and a pre-existing `app.ron` survives `--uninstall` (checks 127bd9b);
+  - macOS: the bundle binary's `--version` and `systems --json`.
+- **Not run here:** Inno Setup and the workflows. Windows CI runs them after the push.
+- **Checks:** `cargo test --offline --locked --all-targets` 145 passed (including `installer_version_matches_cargo`); `actionlint` OK. T5 reports zizmor gives no new findings (7 suppressed, as before).
+
 ## 2026-12-21 · Claude · CLI T3 and T4: Windows shim, console and tests
 
 Tasks T3 and T4 of `docs/plans/cli-0.2.0.md`, reviewed by me.
