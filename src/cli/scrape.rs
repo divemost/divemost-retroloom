@@ -286,12 +286,13 @@ where
         log: log.clone(),
         ..Control::default()
     });
-    let watcher = signal::watch(&control, output)?;
+    // Held until the command returns, after its last output, so a second
+    // Ctrl+C still ends the process if writing that output blocks.
+    let _watcher = signal::watch(&control, output)?;
     let authenticated = runtime.block_on(control.interruptible(client.authenticate(&credentials)));
     let result = match authenticated {
         None => {
             runtime.block_on(client.wait_idle());
-            drop(watcher);
             if verbose {
                 output.verbose(&log);
             }
@@ -300,7 +301,6 @@ where
         Some(Err(error)) => {
             runtime.block_on(client.wait_idle());
             let stopped = control.stopped();
-            drop(watcher);
             if verbose {
                 output.verbose(&log);
             }
@@ -326,12 +326,13 @@ where
     };
     runtime.block_on(client.wait_idle());
     let stopped = control.stopped();
-    drop(watcher);
     if verbose {
         output.verbose(&log);
     }
     let summary = result.map_err(|error| {
-        if error.to_string() == "Cancelled" {
+        // A Ctrl+C wins over the error it may have caused, including one
+        // that arrived during the final pacing wait.
+        if stopped || error.to_string() == "Cancelled" {
             Failure::new(Exit::Cancelled, "cancelled", "Cancelled")
         } else {
             Failure::card(error.to_string())

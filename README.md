@@ -179,7 +179,7 @@ Retroloom also runs from a terminal, for scripts and AI agents. Running `retrolo
 | 8 | Busy: another Retroloom scrape or account check is running |
 | 9 | Saved settings unreadable (use `--defaults`) |
 | 70 | Internal error |
-| 130 | Cancelled with Ctrl+C |
+| 130 | Cancelled with Ctrl+C. Systems finished before the Ctrl+C stay written; `systems_written` in the JSON summary says how many. |
 
 </details>
 

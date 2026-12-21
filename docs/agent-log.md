@@ -34,6 +34,20 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI final review fixes
+
+The last round, fixed directly by me as lead (small changes, after two engineer rounds). Codex's final recheck of `cedcd22` found 4 resolved, 3 partly fixed and no high. The security recheck resolved N1 and N2 and left 2 info notes.
+
+- **`src/cli/scrape.rs`:** a Ctrl+C also wins over an engine error (`stopped || …`), including one during the final pacing wait.
+- **`src/cli/scrape.rs`, `src/cli/account.rs`:** the signal watcher is held as `_watcher` until the command returns, after its last output, so a second Ctrl+C still works while final output blocks.
+- **`packaging/retroloom.iss`:**
+  - Installing into a different folder first removes the PATH entry recorded for the old folder (`RemoveOwnedFromPath`, `forward`-declared). If that fails, setup doesn't add the new entry, so the old one never loses its record.
+  - An unreadable Path keeps the record, before and after removal; only a missing Path clears it.
+  - `RecordPathOwnership` checks the write's return value and reads the record back.
+- **README:** exit 130 can come after systems were already written; `systems_written` says how many (security info note).
+- **Review:** Codex's narrow recheck confirmed the first two code fixes and found the `forward` declaration and if/else structure valid Pascal Script. I then applied its two remaining installer points exactly as suggested (abort when the old entry can't be removed; missing vs unreadable Path after removal). These weren't rechecked again. Inno Setup only compiles in CI.
+- **Checks:** `cargo fmt --check` OK, clippy `-D warnings` OK, `cargo test --offline --locked --all-targets` 160 passed, `actionlint` OK.
+
 ## 2026-12-21 · Claude · CLI recheck fixes
 
 Fixes for the second round: the Codex recheck (6 resolved, 2 documented, 2 partly fixed, plus new findings) and the security recheck (all 5 resolved; 2 new lows, N1 and N2). Code and tests by the DVM Senior Implementation Engineer (OpenCode, `opencode-go/kimi-k3.1-pro`), the installer by the DVM Release Manager (OpenCode, `opencode-go/glm-5.3-flash`), reviewed by me.

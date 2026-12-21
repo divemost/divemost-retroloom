@@ -74,14 +74,15 @@ where
         log: log.clone(),
         ..Control::default()
     });
-    let watcher = match signal::watch(&control, output) {
+    // Held until the command returns, after its last output, so a second
+    // Ctrl+C still ends the process if writing that output blocks.
+    let _watcher = match signal::watch(&control, output) {
         Ok(watcher) => watcher,
         Err(failure) => return output.failure(&failure),
     };
     let result = runtime.block_on(control.interruptible(client.account(&credentials)));
     runtime.block_on(client.wait_idle());
     let stopped = control.stopped();
-    drop(watcher);
 
     match result {
         _ if stopped => finish_error(output, &log, verbose, cancelled()),

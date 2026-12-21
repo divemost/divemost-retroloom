@@ -107,8 +107,15 @@ end;
 // Record that setup added Dir to the user's Path, storing the exact
 // directory so uninstall removes that entry even if {app} changes later.
 procedure RecordPathOwnership(Dir: String);
+var
+  Saved: String;
 begin
-  RegWriteStringValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, Dir);
+  // Read the record back: an unsaved record would leave the new Path entry
+  // with no owner, so uninstall would never remove it.
+  if not (RegWriteStringValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, Dir) and
+          RegQueryStringValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, Saved) and
+          (CompareText(Saved, Dir) = 0)) then
+    Log('Saving the PATH ownership record failed; uninstall will leave the entry.');
 end;
 
 procedure ClearPathOwnership;
@@ -119,13 +126,28 @@ begin
   RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\divemost');
 end;
 
+procedure RemoveOwnedFromPath; forward;
+
 // Append {app} to the user's Path (HKCU only, never setx). REG_EXPAND_SZ is
 // read unexpanded and written back as REG_EXPAND_SZ, so %...% entries survive.
 procedure AddToPath;
 var
-  Dir, Path, Check: String;
+  Dir, Path, Check, Owned: String;
 begin
   Dir := AppDir();
+  // Installed into a different folder than the one setup added before:
+  // take the old entry off first, or it would be left with no record.
+  if PathOwnershipRecorded(Owned) and (CompareText(Owned, Dir) <> 0) then
+  begin
+    RemoveOwnedFromPath;
+    // Still recorded means the old entry couldn't be removed. Don't add the
+    // new one: its record would replace the old one and orphan that entry.
+    if PathOwnershipRecorded(Owned) then
+    begin
+      Log('The PATH entry for the previous install folder could not be removed; not adding the new one.');
+      Exit;
+    end;
+  end;
   if not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Path) then
   begin
     // A Path value of an unexpected type (so RegQueryStringValue failed
@@ -218,8 +240,13 @@ begin
     Exit;
   if not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Check) then
   begin
-    // Path is gone or unreadable; the owned entry cannot be on it.
-    ClearPathOwnership;
+    if RegValueExists(HKEY_CURRENT_USER, PathKey, PathValue) then
+      // Path exists but can't be read as a string: the entry may still be
+      // there, so keep the record for a later attempt.
+      Log('HKCU\Environment\Path is not a readable string; keeping the PATH ownership record.')
+    else
+      // Path is gone, so the owned entry is too.
+      ClearPathOwnership;
     Exit;
   end;
   if not PathContains(Check, Dir) then
@@ -230,13 +257,19 @@ begin
     Exit;
   end;
   RemoveFromPath(Dir);
-  // Inno's registry writes report no success or failure, so confirm by
-  // reading the value back; keep the record until the entry is really gone.
-  if (not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Check)) or
-     (not PathContains(Check, Dir)) then
-    ClearPathOwnership
+  // Confirm by reading the value back; keep the record until the entry is
+  // really gone. A missing Path means it's gone; an unreadable one doesn't.
+  if RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Check) then
+  begin
+    if PathContains(Check, Dir) then
+      Log('Removing the owned PATH entry failed; keeping the ownership record.')
+    else
+      ClearPathOwnership;
+  end
+  else if RegValueExists(HKEY_CURRENT_USER, PathKey, PathValue) then
+    Log('HKCU\Environment\Path is not a readable string after removal; keeping the PATH ownership record.')
   else
-    Log('Removing the owned PATH entry failed; keeping the ownership record.');
+    ClearPathOwnership;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
