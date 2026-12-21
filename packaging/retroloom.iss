@@ -58,8 +58,11 @@ const
   PathKey = 'Environment';
   PathValue = 'Path';
   // Ownership record: set only when setup itself added {app} to the user's
-  // Path. An entry that was already there before setup (added by hand) is
-  // never ours to remove, so uninstall must leave it alone.
+  // Path. It stores the exact directory string that was appended, so a
+  // later install to a different folder can never make uninstall remove an
+  // unrelated entry — the recorded entry is removed, whatever {app} is.
+  // An entry that was already there before setup (added by hand) is never
+  // ours to remove, so uninstall must leave it alone.
   OwnerKey = 'Software\divemost\Retroloom';
   OwnerValue = 'PathAdded';
 
@@ -77,16 +80,35 @@ begin
   Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') > 0;
 end;
 
-// True when setup recorded adding {app} to the user's Path on an earlier
-// install. Upgrades keep the record; a hand-added entry never gets one.
-function PathOwnershipRecorded(): Boolean;
+// True when setup recorded adding a directory to the user's Path on an
+// earlier install. Upgrades keep the record; a hand-added entry never gets
+// one. Returns the recorded directory in OwnedDir.
+function PathOwnershipRecorded(var OwnedDir: String): Boolean;
 begin
-  Result := RegValueExists(HKEY_CURRENT_USER, OwnerKey, OwnerValue);
+  OwnedDir := '';
+  if not RegValueExists(HKEY_CURRENT_USER, OwnerKey, OwnerValue) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  if RegQueryStringValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, OwnedDir) and (OwnedDir <> '') then
+    Result := True
+  else
+  begin
+    // Migration: unreleased 0.2.0 development builds wrote a DWORD 1 that
+    // only said "we added an entry" without naming it. No released version
+    // has ever written it, so treat it as owning the current {app}: the
+    // safest reading of what that old record meant.
+    OwnedDir := AppDir();
+    Result := True;
+  end;
 end;
 
-procedure RecordPathOwnership;
+// Record that setup added Dir to the user's Path, storing the exact
+// directory so uninstall removes that entry even if {app} changes later.
+procedure RecordPathOwnership(Dir: String);
 begin
-  RegWriteDWordValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, 1);
+  RegWriteStringValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, Dir);
 end;
 
 procedure ClearPathOwnership;
@@ -101,7 +123,7 @@ end;
 // read unexpanded and written back as REG_EXPAND_SZ, so %...% entries survive.
 procedure AddToPath;
 var
-  Dir, Path: String;
+  Dir, Path, Check: String;
 begin
   Dir := AppDir();
   if not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Path) then
@@ -126,19 +148,24 @@ begin
     Path := Path + ';' + Dir;
   end;
   RegWriteExpandStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Path);
-  RecordPathOwnership;
+  // Inno's registry writes report no success or failure, so read the value
+  // back before recording ownership; a record for an entry that never
+  // landed on Path would make uninstall remove a healthy entry later.
+  if RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Check) and PathContains(Check, Dir) then
+    RecordPathOwnership(Dir)
+  else
+    Log('Writing HKCU\Environment\Path failed or did not take effect; not recording ownership.');
 end;
 
-// Remove exactly the {app} entry we added; every other entry stays, and
+// Remove exactly the owned entry Dir we added; every other entry stays, and
 // empty entries inside the list survive — though an empty entry at the
 // very start or end is lost to the trimming below (';{app};b' -> 'b').
 // Entries for other install folders are left alone.
-procedure RemoveFromPath;
+procedure RemoveFromPath(Dir: String);
 var
-  Dir, OldPath, NewPath, Rest, Entry: String;
+  OldPath, NewPath, Rest, Entry: String;
   P: Integer;
 begin
-  Dir := AppDir();
   if not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, OldPath) then
     Exit;
   if not PathContains(OldPath, Dir) then
@@ -177,15 +204,39 @@ begin
     RegWriteExpandStringValue(HKEY_CURRENT_USER, PathKey, PathValue, NewPath);
 end;
 
-// Undo the {app} Path entry, but only when setup itself added it (the
-// ownership record exists). A hand-added {app} entry is never removed.
+// Undo the owned Path entry recorded on an earlier install — exactly the
+// recorded directory, whatever the current {app} is. The record is only
+// cleared when the removal is confirmed: a failed registry write must not
+// leave the entry behind with no record of it. A hand-added entry for the
+// current {app} is never removed.
 // Runs with the addtopath task unticked on install, and on uninstall.
 procedure RemoveOwnedFromPath;
+var
+  Dir, Check: String;
 begin
-  if not PathOwnershipRecorded() then
+  if not PathOwnershipRecorded(Dir) then
     Exit;
-  RemoveFromPath;
-  ClearPathOwnership;
+  if not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Check) then
+  begin
+    // Path is gone or unreadable; the owned entry cannot be on it.
+    ClearPathOwnership;
+    Exit;
+  end;
+  if not PathContains(Check, Dir) then
+  begin
+    // The owned entry is already absent (removed by hand, or by us in an
+    // earlier interrupted run). Nothing to remove; drop the record.
+    ClearPathOwnership;
+    Exit;
+  end;
+  RemoveFromPath(Dir);
+  // Inno's registry writes report no success or failure, so confirm by
+  // reading the value back; keep the record until the entry is really gone.
+  if (not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Check)) or
+     (not PathContains(Check, Dir)) then
+    ClearPathOwnership
+  else
+    Log('Removing the owned PATH entry failed; keeping the ownership record.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

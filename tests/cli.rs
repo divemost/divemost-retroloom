@@ -61,6 +61,29 @@ impl Write for Capture {
     }
 }
 
+#[cfg(unix)]
+#[derive(Clone, Default)]
+struct InterruptingWriter(Arc<AtomicBool>);
+
+#[cfg(unix)]
+impl Write for InterruptingWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            // Deliver the second interrupt while the listener is blocked in
+            // its first diagnostic write. The persistent stream must retain it.
+            unsafe {
+                assert_eq!(raise(2), 0, "raise(SIGINT) failed");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn fake_credentials() -> Credentials {
     Credentials {
         developer_id: "devpassword-fixture".into(),
@@ -93,6 +116,7 @@ fn test_env(
     let stderr = Capture::default();
     let env = Env::new(
         Some(settings_dir.to_path_buf()),
+        settings_dir.join("default-storage"),
         loader,
         stdout.clone(),
         stderr.clone(),
@@ -156,6 +180,8 @@ enum Behavior {
     Escapes,
     #[cfg(unix)]
     Cancel,
+    #[cfg(unix)]
+    CancelWait,
 }
 
 struct Mock {
@@ -200,19 +226,20 @@ impl Provider for MockProvider {
             })),
             #[cfg(unix)]
             Behavior::Cancel => {
-                #[cfg(unix)]
-                {
-                    // The CLI installs a Ctrl+C handler; delivering SIGINT to
-                    // ourselves exercises the real cancellation path.
-                    unsafe {
-                        assert_eq!(raise(2), 0, "raise(SIGINT) failed");
-                    }
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                // The CLI installs a Ctrl+C handler; delivering SIGINT to
+                // ourselves exercises the real cancellation path.
+                unsafe {
+                    assert_eq!(raise(2), 0, "raise(SIGINT) failed");
                 }
+                tokio::time::sleep(Duration::from_millis(250)).await;
                 Ok(json!({
                     "noms": [{"region": "eu", "text": "Cancelled Title"}]
                 }))
             }
+            #[cfg(unix)]
+            Behavior::CancelWait => Ok(json!({
+                "noms": [{"region": "eu", "text": "Completed Title"}]
+            })),
         }
     }
 
@@ -245,7 +272,22 @@ impl OnlineClient for Mock {
     }
 
     fn wait_idle(&self) -> impl Future<Output = ()> {
-        std::future::ready(())
+        #[cfg(unix)]
+        {
+            let cancel = self.behavior == Behavior::CancelWait;
+            async move {
+                if cancel {
+                    unsafe {
+                        assert_eq!(raise(2), 0, "raise(SIGINT) failed");
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            std::future::ready(())
+        }
     }
 }
 
@@ -423,6 +465,42 @@ fn usage_errors_exit_2_without_service_calls() {
         assert_eq!(FACTORY_CALLS.load(Ordering::SeqCst), 0);
         assert!(!missing_settings.exists());
     }
+}
+
+#[test]
+fn json_stderr_filters_controls_from_invalid_game_paths() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = card_with_unlisted_game(temp.path());
+    let card_arg = card.to_string_lossy().into_owned();
+    let requested = "gba/\u{001b}[2J.gba";
+    let (env, stdout, stderr) = test_env(temp.path(), fake_loader);
+    let code = run_cli(
+        [
+            "retroloom",
+            "scan",
+            &card_arg,
+            "--game",
+            requested,
+            "--json",
+            "--defaults",
+        ],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ok),
+    );
+    assert_eq!(code, 2, "{}{}", stdout.text(), stderr.text());
+    let diagnostic = stderr.text();
+    assert!(!diagnostic.contains('\u{001b}'), "{diagnostic:?}");
+    assert!(diagnostic.contains('\u{fffd}'), "{diagnostic:?}");
+    assert!(!stdout.text().contains('\u{001b}'));
+    assert!(
+        json_output(&stdout)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(requested)
+    );
 }
 
 #[test]
@@ -801,6 +879,55 @@ fn scrape_yes_writes_gamelist_and_backup_then_fill_rerun_skips() {
 }
 
 #[test]
+fn defaults_write_logs_and_backups_only_under_the_environment_base() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = card_with_unlisted_game(temp.path());
+    fs::write(
+        card.join("gba/gamelist.xml"),
+        "<gameList>\n  <game><path>./a.gba</path><name>Old</name></game>\n</gameList>\n",
+    )
+    .unwrap();
+    let settings_dir = temp.path().join("settings");
+    let default_dir = settings_dir.join("default-storage");
+    let card_arg = card.to_string_lossy().into_owned();
+    let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+    let code = run_cli(
+        [
+            "retroloom",
+            "scrape",
+            &card_arg,
+            "--yes",
+            "--json",
+            "--defaults",
+        ],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ok),
+    );
+    assert_eq!(code, 0, "{}{}", stdout.text(), stderr.text());
+    let value = json_output(&stdout);
+    let backup = PathBuf::from(value["systems"][0]["backup"].as_str().unwrap());
+    assert!(backup.starts_with(default_dir.join("Backup")), "{backup:?}");
+    assert!(backup.is_file());
+    let logs = default_dir.join("Logs");
+    let log_files: Vec<_> = fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(log_files.len(), 1, "{log_files:?}");
+    assert!(log_files[0].starts_with(&default_dir));
+    assert!(
+        log_files[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("cli-")
+    );
+}
+
+#[test]
 fn ambiguous_match_exits_1_with_choices_and_match_rerun_saves() {
     let _guard = serial();
     let temp = tempfile::tempdir().unwrap();
@@ -988,6 +1115,107 @@ fn cancellation_mid_run_exits_130_and_writes_no_system() {
     assert!(!card.join("gba/gamelist.xml").exists());
     assert!(!card.join("gba/images").exists());
     assert!(stderr.text().contains("Stopping"), "{}", stderr.text());
+}
+
+#[cfg(unix)]
+#[test]
+fn cancellation_during_final_wait_overrides_success() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let settings_dir = temp.path().join("settings");
+    save_settings(&settings_dir, &saved_settings(temp.path()));
+
+    let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+    let code = run_cli(
+        ["retroloom", "account", "--json"],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::CancelWait),
+    );
+    assert_eq!(code, 130, "{}{}", stdout.text(), stderr.text());
+    assert_eq!(json_output(&stdout)["error"]["code"], "cancelled");
+
+    let card = card_with_unlisted_game(temp.path());
+    let card_arg = card.to_string_lossy().into_owned();
+    let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+    let code = run_cli(
+        ["retroloom", "scrape", &card_arg, "--dry-run", "--json"],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::CancelWait),
+    );
+    assert_eq!(code, 130, "{}{}", stdout.text(), stderr.text());
+    let value = json_output(&stdout);
+    assert_eq!(value["error"]["code"], "cancelled");
+    assert_eq!(value["error"]["exit"], 130);
+    assert_eq!(value["summary"]["prepared"], 1);
+    assert_eq!(value["summary"]["cancelled"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn second_interrupt_during_blocked_diagnostic_exits_130() {
+    const HELPER_DIR: &str = "RETROLOOM_SECOND_INTERRUPT_TEST_DIR";
+    const TEST_NAME: &str = "second_interrupt_during_blocked_diagnostic_exits_130";
+
+    if let Some(dir) = std::env::var_os(HELPER_DIR) {
+        let dir = PathBuf::from(dir);
+        let settings_dir = dir.join("settings");
+        save_settings(&settings_dir, &saved_settings(&dir));
+        let env = Env::new(
+            Some(settings_dir.clone()),
+            dir.join("default-storage"),
+            fake_loader,
+            Capture::default(),
+            InterruptingWriter::default(),
+            false,
+        );
+        let code = cli::run_with(
+            ["retroloom", "account", "--json"],
+            &env,
+            factory_for(Behavior::CancelWait),
+        );
+        // The second signal must exit from the listener. Returning here means
+        // it was missed and the command merely completed its graceful cancel.
+        eprintln!("second interrupt was not handled; command returned {code}");
+        std::process::exit(70);
+    }
+
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST_NAME, "--nocapture"])
+        .env(HELPER_DIR, temp.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            let output = child.wait_with_output().unwrap();
+            assert_eq!(
+                status.code(),
+                Some(130),
+                "stdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "second interrupt timed out; stdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -1250,7 +1478,82 @@ fn system_selection_and_summaries_use_actual_aliased_folders() {
 }
 
 #[test]
-fn match_paths_containing_equals_resolve_to_the_longest_discovered_path() {
+fn choice_paths_accept_dot_and_backslash_normalization() {
+    let _guard = serial();
+    for choice_path in ["./gba/a.gba", r"gba\a.gba"] {
+        let temp = tempfile::tempdir().unwrap();
+        let card = card_with_unlisted_game(temp.path());
+        let settings_dir = temp.path().join("settings");
+        save_settings(&settings_dir, &saved_settings(temp.path()));
+        let card_arg = card.to_string_lossy().into_owned();
+        let match_arg = format!("{choice_path}=Second (#12)");
+        let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+        let code = run_cli(
+            [
+                "retroloom",
+                "scrape",
+                &card_arg,
+                "--yes",
+                "--json",
+                "--match",
+                &match_arg,
+            ],
+            &env,
+            &stdout,
+            &stderr,
+            factory_for(Behavior::Ambiguous),
+        );
+        assert_eq!(code, 0, "{choice_path}: {}{}", stdout.text(), stderr.text());
+        let xml = fs::read_to_string(card.join("gba/gamelist.xml")).unwrap();
+        assert!(xml.contains("<name>Second</name>"), "{xml}");
+    }
+}
+
+#[test]
+fn choice_paths_with_multiple_discovered_matches_are_rejected() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = temp.path().join("card");
+    fs::create_dir_all(card.join("gba")).unwrap();
+    fs::write(card.join("gba/a.gba"), b"fixture-a").unwrap();
+    fs::write(card.join("gba/a.gba=First.gba"), b"fixture-b").unwrap();
+    let settings_dir = temp.path().join("settings-not-created");
+    let card_arg = card.to_string_lossy().into_owned();
+
+    for flag in ["--match", "--member"] {
+        let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+        let code = run_cli(
+            [
+                "retroloom",
+                "scrape",
+                &card_arg,
+                "--dry-run",
+                "--json",
+                "--defaults",
+                flag,
+                "gba/a.gba=First.gba=Second (#12)",
+            ],
+            &env,
+            &stdout,
+            &stderr,
+            factory_for(Behavior::Ambiguous),
+        );
+        assert_eq!(code, 2, "{flag}: {}{}", stdout.text(), stderr.text());
+        let value = json_output(&stdout);
+        assert_eq!(value["error"]["exit"], 2);
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Ambiguous"),
+            "{value}"
+        );
+        assert_eq!(FACTORY_CALLS.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn match_paths_containing_equals_resolve_when_only_one_discovered_path_matches() {
     let _guard = serial();
     let temp = tempfile::tempdir().unwrap();
     let card = temp.path().join("card");

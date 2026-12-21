@@ -133,10 +133,22 @@ fn classify_status(status: u16) -> Result<(), ApiError> {
     }
 }
 
+struct Pace {
+    next: Instant,
+    last_reserve: Option<Instant>,
+}
+
+impl Pace {
+    fn deadline(&self, interval: Duration) -> Instant {
+        self.last_reserve
+            .map_or(self.next, |last| self.next.max(last + interval))
+    }
+}
+
 pub struct Client {
     pub(crate) log: ApiLog,
     pub(crate) http: reqwest::Client,
-    next: tokio::sync::Mutex<Instant>,
+    pace: tokio::sync::Mutex<Pace>,
     remaining: AtomicU64,
     /// Lookups left today for ROMs ScreenScraper doesn't recognise ("KO" requests).
     unrecognised: AtomicU64,
@@ -195,7 +207,10 @@ impl Client {
         Ok(Self {
             log,
             http,
-            next: tokio::sync::Mutex::new(Instant::now()),
+            pace: tokio::sync::Mutex::new(Pace {
+                next: Instant::now(),
+                last_reserve: None,
+            }),
             remaining: AtomicU64::new(u64::MAX),
             unrecognised: AtomicU64::new(u64::MAX),
             interval_ms: AtomicU64::new(MIN_INTERVAL_MS),
@@ -235,12 +250,13 @@ impl Client {
     /// the cross-process online lock. The next process can then start a client
     /// without issuing its first request inside this client's reserved interval.
     pub async fn wait_idle(&self) {
-        let next = self.next.lock().await;
-        sleep_until(*next).await;
+        let pace = self.pace.lock().await;
+        let interval = Duration::from_millis(self.interval_ms.load(Ordering::Relaxed));
+        sleep_until(pace.deadline(interval)).await;
     }
 
     pub(crate) async fn reserve(&self) -> Result<(), ApiError> {
-        let mut next = self.next.lock().await;
+        let mut pace = self.pace.lock().await;
         self.remaining
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
                 left.checked_sub(1)
@@ -250,8 +266,11 @@ impl Client {
                     .error("Daily quota exhausted. Request stopped locally.");
                 ApiError::RateLimited
             })?;
-        sleep_until(*next).await;
-        *next = Instant::now() + Duration::from_millis(self.interval_ms.load(Ordering::Relaxed));
+        let interval = Duration::from_millis(self.interval_ms.load(Ordering::Relaxed));
+        sleep_until(pace.deadline(interval)).await;
+        let reserved = Instant::now();
+        pace.last_reserve = Some(reserved);
+        pace.next = reserved + Duration::from_millis(self.interval_ms.load(Ordering::Relaxed));
         Ok(())
     }
 
@@ -506,12 +525,29 @@ mod quota_tests {
     async fn wait_idle_keeps_the_reserved_window_until_the_deadline() {
         let client = Client::new().unwrap();
         let deadline = Instant::now() + Duration::from_millis(40);
-        *client.next.lock().await = deadline;
+        client.pace.lock().await.next = deadline;
         client.wait_idle().await;
         assert!(Instant::now() >= deadline);
         // Waiting again does not reserve another request or extend the window.
         client.wait_idle().await;
-        assert_eq!(*client.next.lock().await, deadline);
+        assert_eq!(client.pace.lock().await.next, deadline);
+    }
+
+    #[tokio::test]
+    async fn increased_interval_extends_the_current_reserved_window() {
+        let client = Client::new().unwrap();
+        client.reserve().await.unwrap();
+        let reserved = client.pace.lock().await.last_reserve.unwrap();
+        let old_deadline = client.pace.lock().await.next;
+
+        client.update_quota(&serde_json::json!({
+            "response": {"ssuser": {"maxrequestspermin": "30"}}
+        }));
+        assert_eq!(client.interval_ms.load(Ordering::Relaxed), 2000);
+        client.wait_idle().await;
+
+        assert!(Instant::now() >= reserved + Duration::from_secs(2));
+        assert!(old_deadline < reserved + Duration::from_secs(2));
     }
 
     #[tokio::test]

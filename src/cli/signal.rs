@@ -65,36 +65,45 @@ async fn listen(
     ready: mpsc::SyncSender<Result<(), String>>,
     mut shutdown: tokio::sync::oneshot::Receiver<()>,
 ) {
-    let mut first = Box::pin(tokio::signal::ctrl_c());
-    // Poll once before reporting readiness. `ctrl_c()` registers when first
-    // polled, not when the future is constructed.
-    let early = tokio::select! {
-        biased;
-        result = &mut first => Some(result),
-        _ = std::future::ready(()) => None,
+    // A persistent stream is registered synchronously, before readiness. Keep
+    // using the same stream for the second signal so it stays queued even if
+    // the diagnostic writer is slow or blocked.
+    #[cfg(unix)]
+    let mut interrupts =
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
+            Ok(interrupts) => interrupts,
+            Err(error) => {
+                let _ = ready.send(Err(format!("Cannot listen for Ctrl+C: {error}")));
+                return;
+            }
+        };
+    #[cfg(windows)]
+    let mut interrupts = match tokio::signal::windows::ctrl_c() {
+        Ok(interrupts) => interrupts,
+        Err(error) => {
+            let _ = ready.send(Err(format!("Cannot listen for Ctrl+C: {error}")));
+            return;
+        }
     };
-    if let Some(Err(error)) = &early {
-        let _ = ready.send(Err(format!("Cannot listen for Ctrl+C: {error}")));
-        return;
-    }
     let _ = ready.send(Ok(()));
-    let received = match early {
-        Some(result) => result.is_ok(),
-        None => tokio::select! {
-            result = &mut first => result.is_ok(),
-            _ = &mut shutdown => false,
-        },
+    let received = tokio::select! {
+        received = interrupts.recv() => received.is_some(),
+        _ = &mut shutdown => false,
     };
     if !received {
         return;
     }
     control.stop.store(true, Ordering::Relaxed);
-    output.diagnostic("Stopping…");
+    // Write the notice from its own thread: if stderr is a full pipe and the
+    // write blocks, this listener must still reach the second Ctrl+C below.
+    let notice = output.clone();
+    let _ = std::thread::Builder::new()
+        .name("retroloom-stopping".into())
+        .spawn(move || notice.diagnostic("Stopping…"));
 
-    let mut second = Box::pin(tokio::signal::ctrl_c());
     tokio::select! {
-        result = &mut second => {
-            if result.is_ok() {
+        received = interrupts.recv() => {
+            if received.is_some() {
                 std::process::exit(130);
             }
         }

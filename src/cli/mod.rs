@@ -26,10 +26,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Process services and output streams. Tests supply a temporary settings
-/// directory, a fake keyring loader and captured writers.
+/// Process services and output streams. Tests supply temporary settings and
+/// default storage directories, a fake keyring loader and captured writers.
 pub struct Env {
     pub settings_dir: Option<PathBuf>,
+    /// Base for backup and log folders left empty in the settings. Production
+    /// uses `Documents/Retroloom`; tests must use a temporary directory.
+    default_dir: PathBuf,
     pub credentials: fn() -> Result<Credentials, ApiError>,
     pub stdout: SharedWriter,
     pub stderr: SharedWriter,
@@ -40,6 +43,7 @@ pub struct Env {
 impl Env {
     pub fn new(
         settings_dir: Option<PathBuf>,
+        default_dir: PathBuf,
         credentials: fn() -> Result<Credentials, ApiError>,
         stdout: impl Write + Send + 'static,
         stderr: impl Write + Send + 'static,
@@ -47,6 +51,7 @@ impl Env {
     ) -> Self {
         Self {
             settings_dir,
+            default_dir,
             credentials,
             stdout: Arc::new(Mutex::new(Box::new(stdout))),
             stderr: Arc::new(Mutex::new(Box::new(stderr))),
@@ -57,6 +62,7 @@ impl Env {
     pub fn stdio(settings_dir: Option<PathBuf>) -> Self {
         Self::new(
             settings_dir,
+            storage::default_folder(""),
             Credentials::load,
             std::io::stdout(),
             std::io::stderr(),
@@ -225,8 +231,15 @@ where
 }
 
 fn load_settings(env: &Env, defaults: bool) -> Result<(SavedSettings, &'static str), Failure> {
-    settings::read(env.settings_dir.as_deref(), defaults)
-        .map_err(|error| Failure::new(Exit::Settings, "settings", error.message))
+    let (mut saved, source) = settings::read(env.settings_dir.as_deref(), defaults)
+        .map_err(|error| Failure::new(Exit::Settings, "settings", error.message))?;
+    if saved.options.backup_dir.as_os_str().is_empty() {
+        saved.options.backup_dir = env.default_dir.join("Backup");
+    }
+    if saved.log_dir.as_os_str().is_empty() {
+        saved.log_dir = env.default_dir.join("Logs");
+    }
+    Ok((saved, source))
 }
 
 fn online_lock(env: &Env) -> Result<File, Failure> {

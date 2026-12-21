@@ -132,19 +132,11 @@ impl Output {
     }
 
     pub fn diagnostic(&self, text: &str) {
-        if self.json {
-            Self::write(&self.stderr, format!("{text}\n").as_bytes());
-        } else {
-            Self::write_human(&self.stderr, &format!("{text}\n"));
-        }
+        Self::write_human(&self.stderr, &format!("{text}\n"));
     }
 
     pub fn stderr(&self, text: &str) {
-        if self.json {
-            Self::write(&self.stderr, text.as_bytes());
-        } else {
-            Self::write_human(&self.stderr, text);
-        }
+        Self::write_human(&self.stderr, text);
     }
 
     pub fn progress(&self, text: &str) {

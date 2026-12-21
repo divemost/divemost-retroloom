@@ -84,9 +84,12 @@ jobs:
           if ($exe.ExitCode) { throw "retroloom.exe systems --json exited with $($exe.ExitCode)" }
           if ((Get-Content $out | ConvertFrom-Json).profile -ne 'knulli') { throw "Bad redirected systems output" }
           # The installer put {app} on the user's Path, and recorded ownership
-          # for it (so uninstall may remove it).
+          # for it (so uninstall may remove it). The record is a string value
+          # holding the exact directory that was appended.
           if (!(Get-UserPath).Contains($dir)) { throw "PATH entry missing after install" }
           if (!(Test-Path 'HKCU:\Software\divemost\Retroloom')) { throw "PATH ownership record missing after install" }
+          $owned = (Get-ItemProperty 'HKCU:\Software\divemost\Retroloom').PathAdded
+          if ($owned -ne $dir) { throw "PATH ownership record points to '$owned', expected '$dir'" }
           $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($remove.ExitCode -or (Test-Path "$dir\retroloom.exe") -or (Test-Path "$dir\retroloom.com")) { throw "Uninstall failed" }
           $after = Get-UserPath

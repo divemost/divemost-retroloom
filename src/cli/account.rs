@@ -80,9 +80,11 @@ where
     };
     let result = runtime.block_on(control.interruptible(client.account(&credentials)));
     runtime.block_on(client.wait_idle());
+    let stopped = control.stopped();
     drop(watcher);
 
     match result {
+        _ if stopped => finish_error(output, &log, verbose, cancelled()),
         None => finish_error(output, &log, verbose, cancelled()),
         Some(Err(error)) => finish_error(output, &log, verbose, api_failure(error)),
         Some(Ok(info)) => {

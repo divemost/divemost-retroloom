@@ -46,6 +46,7 @@ fn test_env(dir: &Path) -> (Env, Capture, Capture) {
     let stderr = Capture::default();
     let env = Env::new(
         Some(dir.to_path_buf()),
+        dir.join("default-storage"),
         fake_credentials,
         stdout.clone(),
         stderr.clone(),
@@ -184,6 +185,7 @@ fn scrape_without_a_write_flag_is_usage_before_any_service() {
     let stderr = Capture::default();
     let env = Env::new(
         Some(temp.path().join("missing-settings")),
+        temp.path().join("default-storage"),
         forbidden_credentials,
         stdout.clone(),
         stderr.clone(),

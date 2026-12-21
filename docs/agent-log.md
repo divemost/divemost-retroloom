@@ -34,6 +34,28 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI recheck fixes
+
+Fixes for the second round: the Codex recheck (6 resolved, 2 documented, 2 partly fixed, plus new findings) and the security recheck (all 5 resolved; 2 new lows, N1 and N2). Code and tests by the DVM Senior Implementation Engineer (OpenCode, `opencode-go/kimi-k3.1-pro`), the installer by the DVM Release Manager (OpenCode, `opencode-go/glm-5.3-flash`), reviewed by me.
+
+- **Test isolation (high):**
+  - A test using `--defaults` resolved its log folder to the real `Documents/Retroloom/Logs`. Test runs on this machine created `~/Documents/Retroloom/Logs/cli-2026-12-21_13-30-36.log` and `…13-32-40.log` (318 bytes each, test output, reported to the owner).
+  - `cli::Env` now carries the base for default backup and log folders. Production keeps `storage::default_folder`; tests use a temporary folder. A new test proves `--defaults` writes only under that base.
+- **Cancellation:**
+  - Ctrl+C during the final `wait_idle` now gives exit 130 with `cancelled: true`.
+  - The listener keeps one persistent signal stream (unix `SignalKind::interrupt`, `tokio::signal::windows::ctrl_c`), registered before readiness.
+  - My addition: "Stopping…" is written from its own thread, so a stderr that really blocks can't hold up the second Ctrl+C. The new test interrupts during the write but doesn't block it.
+- **Pacing (Codex and security N1):** `Client` tracks the last reservation. `reserve` and `wait_idle` use `max(next, last + current interval)`, so a quota reply that lowers the rate also stretches the wait before the next process.
+- **`--match`/`--member`:** the path part is normalised like `--game` (`./`, backslashes), and ambiguous matches give exit 2.
+- **Terminal filter (security N2):** every stderr write is filtered, also with `--json`. JSON stdout is unchanged.
+- **Installer:**
+  - `HKCU\Software\divemost\Retroloom\PathAdded` is now a string holding the exact folder that was added, written only after reading Path back confirms the entry. Removal targets that recorded folder and clears the record only once the entry is confirmed gone.
+  - A DWORD from unreleased builds counts as owning `{app}`.
+  - `windows.yml` checks that the record equals the install folder.
+  - The Release Manager also wrote its own entry in this log against instructions; I removed it and folded its content in here.
+- **Docs:** `docs/security.md` now describes the ownership record and stderr filtering in every mode.
+- **Checks:** `cargo fmt --check` OK, clippy `-D warnings` OK, `cargo test --offline --locked --all-targets` 160 passed (66 + 34 + 0 + 22 + 7 + 18 + 4 + 8 + 0 + 1), `actionlint` OK. The Windows target still can't be compiled here, and Inno Setup only runs in CI.
+
 ## 2026-12-21 · Claude · CLI review fixes
 
 Fixes for the Codex code review (DVM Code Reviewer, `gpt-6.2-sol`: 3 high, 5 medium, 2 low) and the Claude security review (DVM Security Reviewer, `claude-opus-5-5`, read-only: no critical or high, 1 medium, 3 low, notes). Code and tests by the DVM Senior Implementation Engineer (OpenCode, `opencode-go/kimi-k3.1-pro`); installer and CI by the DVM Release Manager (OpenCode, `opencode-go/glm-5.3-flash`); docs by me. I reviewed all of it.

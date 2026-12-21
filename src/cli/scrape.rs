@@ -228,21 +228,25 @@ where
     options.backup_dir = storage::backup_folder(&saved.options);
     for (flag, values) in [("member", &args.members), ("match", &args.matches)] {
         for value in values {
-            // Match the longest discovered path instead of splitting at the
-            // first '=': both ROM names and choice labels may contain '='.
-            let (game, path, label) = selected
-                .iter()
-                .filter_map(|game| {
-                    let path = scan::relative_path(game);
-                    let label = value.strip_prefix(&path)?.strip_prefix('=')?;
-                    Some((game, path, label))
+            // Try each '=' as the separator because both ROM names and choice
+            // labels may contain it. Only the path part is normalized.
+            let mut resolutions = selected.iter().filter_map(|game| {
+                let path = scan::relative_path(game);
+                value.match_indices('=').find_map(|(separator, _)| {
+                    (scan::normalized_selection(&value[..separator]) == path)
+                        .then(|| (game, path.clone(), &value[separator + 1..]))
                 })
-                .max_by_key(|(_, path, _)| path.len())
-                .ok_or_else(|| {
-                    Failure::usage(format!(
-                        "--{flag} value must start with a discovered game path followed by '=': {value}"
-                    ))
-                })?;
+            });
+            let (game, path, label) = resolutions.next().ok_or_else(|| {
+                Failure::usage(format!(
+                    "--{flag} value must start with a discovered game path followed by '=': {value}"
+                ))
+            })?;
+            if resolutions.next().is_some() {
+                return Err(Failure::usage(format!(
+                    "Ambiguous --{flag} value matches more than one discovered game path: {value}"
+                )));
+            }
             if label.is_empty() {
                 return Err(Failure::usage(format!(
                     "Invalid --{flag} value for {path}: LABEL must not be empty."
@@ -295,11 +299,17 @@ where
         }
         Some(Err(error)) => {
             runtime.block_on(client.wait_idle());
+            let stopped = control.stopped();
             drop(watcher);
             if verbose {
                 output.verbose(&log);
             }
-            return Ok(output.failure(&api_failure(error)));
+            let failure = if stopped {
+                Failure::new(Exit::Cancelled, "cancelled", "Cancelled")
+            } else {
+                api_failure(error)
+            };
+            return Ok(output.failure(&failure));
         }
         Some(Ok(())) => {
             let roms: Vec<_> = selected.iter().map(|game| game.rom.clone()).collect();
@@ -315,6 +325,7 @@ where
         }
     };
     runtime.block_on(client.wait_idle());
+    let stopped = control.stopped();
     drop(watcher);
     if verbose {
         output.verbose(&log);
@@ -326,7 +337,8 @@ where
             Failure::card(error.to_string())
         }
     })?;
-    let summary = state.summary(summary);
+    let mut summary = state.summary(summary);
+    summary.cancelled |= stopped;
     Ok(finish(
         args, &scanned, saved, source, output, state, summary,
     ))
