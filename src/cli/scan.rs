@@ -99,11 +99,8 @@ pub(crate) fn selected<'a>(
 ) -> Result<Vec<&'a LibraryGame>, Failure> {
     let mut selected = Vec::new();
     for game in &scanned.games {
-        let system_match = args.systems.is_empty()
-            || args
-                .systems
-                .iter()
-                .any(|system| system == &game.rom.system || system == &folder(game));
+        let system_match =
+            args.systems.is_empty() || args.systems.iter().any(|system| system == &folder(game));
         let game_match = args.games.is_empty()
             || args
                 .games
@@ -185,9 +182,9 @@ fn execute(
         let existing = existing(&scanned, game);
         let plan = plan(&scanned, game, &saved.options);
         let summary = summaries
-            .entry(game.rom.system.clone())
+            .entry(folder(game))
             .or_insert_with(|| SystemSummary {
-                folder: game.rom.system.clone(),
+                folder: folder(game),
                 screenscraper_id: crate::systems::find(&game.rom.system)
                     .map_or(0, |system| system.screenscraper),
                 games: 0,

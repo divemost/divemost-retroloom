@@ -155,9 +155,11 @@ Retroloom also runs from a terminal, for scripts and AI agents. Running `retrolo
 
 **Ambiguous games.** If a game matches several results, or an archive holds several ROMs, the run lists the choices. Run it again with `--match PATH=LABEL` or `--member PATH=MEMBER`, using a label exactly as reported.
 
-**While the app is open.** Commands work while the window is open, but only one scrape runs at a time, because two would double the request rate. A second one stops with exit code 8, and the app shows **Stopped · Another Retroloom scrape is running.** Rescan in the app after a command-line scrape to see the new data. Online commands save their API log as `cli-<time>.log` in the log folder.
+**While the app is open.** Commands work while the window is open, but only one scrape runs at a time, because two would double the request rate. A second one stops with exit code 8, and the app shows **Stopped · Another Retroloom scrape is running.** Rescan in the app after a command-line scrape to see the new data. Retroloom also keeps ScreenScraper's pace between runs: a command waits up to a few seconds before exiting, so a script that calls it in a loop doesn't send requests faster than a single scrape would. The app's own account check at startup and **Test saved account** are single requests and don't wait for the lock. Online commands save their API log as `cli-<time>.log` in the log folder.
 
-**JSON.** `--json` prints exactly one JSON document on stdout, errors included (`"ok": false` with an `error` object). Characters outside ASCII are escaped (`\u00e9`), so older PowerShell versions can't garble titles. Progress and messages go to stderr.
+**JSON.** `--json` prints exactly one JSON document on stdout, errors included (`"ok": false` with an `error` object). `--help` and `--version` are for people and always print plain text. Characters outside ASCII are escaped (`\u00e9`), so older PowerShell versions can't garble titles. Progress and messages go to stderr.
+
+**Run it from outside the card on Windows.** cmd looks in the current folder before PATH, so a `retroloom.com` or `retroloom.bat` placed on a card would run instead of the installed one. Start cmd somewhere else and pass the card's path, or use PowerShell, which doesn't search the current folder.
 
 **A folder named like a command.** A folder literally called `scan` (or `systems`, `account`, `scrape`, `help`) must be typed as `./scan` or as a full path.
 
@@ -189,7 +191,7 @@ retroloom scrape /media/card --dry-run --json      # online: what would change, 
 retroloom scrape /media/card --yes --json          # write, with backups
 ```
 
-Ctrl+C stops a scrape cleanly: systems that were interrupted aren't written, and the exit code is 130.
+Ctrl+C stops a scrape cleanly: systems that were interrupted aren't written, and the exit code is 130. A second Ctrl+C exits at once; it can leave `.gamelist-staging-*.tmp` files, which are safe to delete.
 
 ## Supported systems
 

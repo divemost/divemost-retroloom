@@ -45,9 +45,28 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP Retroloom
           $setup = (Get-Item target\installer\*.exe).FullName
           # The user's Path entries before install, for the round-trip check after uninstall.
-          $before = @((Get-ItemProperty HKCU:\Environment -Name Path).Path -split ';' | Where-Object { $_ })
+          # Read safely: the Path value can be absent (fresh accounts, or after
+          # uninstall deletes an emptied value) and Get-ItemProperty would throw
+          # under the runner's Stop preference; a missing value counts as empty.
+          function Get-UserPath {
+            $props = Get-ItemProperty HKCU:\Environment -ErrorAction SilentlyContinue
+            $path = if ($props) { $props.Path } else { $null }
+            if ($null -eq $path) { $path = '' }
+            return ,@($path -split ';' | Where-Object { $_ })
+          }
+          # Seed a dummy entry the "user" had on Path before install; it must
+          # survive the whole install+uninstall round trip untouched.
+          $dummy = 'C:\retroloom-ci-dummy'
+          if (!(Test-Path HKCU:\Environment)) { New-Item -Path HKCU:\Environment | Out-Null }
+          $props = Get-ItemProperty HKCU:\Environment -ErrorAction SilentlyContinue
+          $existing = if ($props -and $props.Path) { [string]$props.Path } else { '' }
+          if (!$existing.Contains($dummy)) {
+            Set-ItemProperty HKCU:\Environment -Name Path -Value (($existing.TrimEnd(';') + ';' + $dummy).TrimStart(';'))
+          }
+          $before = Get-UserPath
+          if (!$before.Contains($dummy)) { throw "Failed to seed a user PATH entry" }
           # addtopath is the D1 PATH task; its registry effect is verified below.
-          $install = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=``"addtopath``" /DIR=`"$dir`"" -Wait -PassThru
+          $install = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=addtopath /DIR=`"$dir`"" -Wait -PassThru
           if ($install.ExitCode -or !(Test-Path "$dir\retroloom.exe") -or !(Test-Path "$dir\retroloom.com")) { throw "Installation failed" }
           if ((Get-FileHash "$dir\retroloom.exe").Hash -ne (Get-FileHash target\release\retroloom.exe).Hash) { throw "Executable mismatch" }
           if ((Get-FileHash "$dir\retroloom.com").Hash -ne (Get-FileHash target\release\retroloom-shim.exe).Hash) { throw "Shim mismatch" }
@@ -64,14 +83,34 @@ jobs:
           $exe = Start-Process "$dir\retroloom.exe" -ArgumentList 'systems','--json' -RedirectStandardOutput $out -Wait -PassThru
           if ($exe.ExitCode) { throw "retroloom.exe systems --json exited with $($exe.ExitCode)" }
           if ((Get-Content $out | ConvertFrom-Json).profile -ne 'knulli') { throw "Bad redirected systems output" }
-          # The installer put {app} on the user's Path.
-          $path = (Get-ItemProperty HKCU:\Environment -Name Path).Path
-          if (!$path.Contains($dir)) { throw "PATH entry missing after install" }
+          # The installer put {app} on the user's Path, and recorded ownership
+          # for it (so uninstall may remove it).
+          if (!(Get-UserPath).Contains($dir)) { throw "PATH entry missing after install" }
+          if (!(Test-Path 'HKCU:\Software\divemost\Retroloom')) { throw "PATH ownership record missing after install" }
           $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($remove.ExitCode -or (Test-Path "$dir\retroloom.exe") -or (Test-Path "$dir\retroloom.com")) { throw "Uninstall failed" }
-          $after = @((Get-ItemProperty HKCU:\Environment -Name Path).Path -split ';' | Where-Object { $_ })
+          $after = Get-UserPath
           if ($after.Contains($dir)) { throw "PATH entry not removed" }
+          if ($after.Contains($dummy)) { throw "Uninstall removed a pre-existing user PATH entry" }
           if (($after -join ';') -ne ($before -join ';')) { throw "Uninstall changed other PATH entries" }
+          if (Test-Path 'HKCU:\Software\divemost\Retroloom') { throw "PATH ownership record not cleaned up" }
+          # Ownership: a {app} entry the "user" added by hand before installing
+          # must NOT be removed by uninstall (setup records ownership only for
+          # entries it adds itself). Reuses the same setup exe; no second build.
+          $userPath = "$dummy;$dir"
+          Set-ItemProperty HKCU:\Environment -Name Path -Value $userPath
+          $install2 = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=addtopath /DIR=`"$dir`"" -Wait -PassThru
+          if ($install2.ExitCode -or !(Test-Path "$dir\retroloom.exe") -or !(Test-Path "$dir\retroloom.com")) { throw "Ownership-check installation failed" }
+          $handPath = Get-UserPath
+          if (!$handPath.Contains($dir)) { throw "Ownership-check install lost the hand-added PATH entry" }
+          if (!$handPath.Contains($dummy)) { throw "Ownership-check install lost the user PATH entry" }
+          if (($handPath -join ';') -ne $userPath) { throw "Ownership-check install changed other PATH entries" }
+          $remove2 = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($remove2.ExitCode -or (Test-Path "$dir\retroloom.exe") -or (Test-Path "$dir\retroloom.com")) { throw "Ownership-check uninstall failed" }
+          $handAfter = Get-UserPath
+          if (!$handAfter.Contains($dir)) { throw "Uninstall removed a hand-added PATH entry" }
+          if (!$handAfter.Contains($dummy)) { throw "Ownership-check uninstall lost the user PATH entry" }
+          if (($handAfter -join ';') -ne $userPath) { throw "Ownership-check uninstall changed other PATH entries" }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Retroloom-Windows-x64

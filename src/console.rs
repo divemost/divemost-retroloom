@@ -14,7 +14,7 @@ use windows_sys::Win32::{
     },
     System::Console::{
         ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
-        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetStdHandle,
     },
 };
 
@@ -22,6 +22,11 @@ use windows_sys::Win32::{
 /// somewhere useful. Must run before any output: `std` looks the handles up
 /// again on each write, so `stdout()` and `stderr()` work once it returns.
 pub fn attach() {
+    // Restore normal console-event delivery before the CLI installs its own
+    // handler. In particular, never inherit a parent's process-wide ignore
+    // setting: the child must see the first Ctrl+C so it can cancel cleanly.
+    // SAFETY: a null handler with FALSE is the documented reset operation.
+    unsafe { SetConsoleCtrlHandler(None, 0) };
     let original_in = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
     let original_out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
     let original_err = unsafe { GetStdHandle(STD_ERROR_HANDLE) };

@@ -228,15 +228,26 @@ where
     options.backup_dir = storage::backup_folder(&saved.options);
     for (flag, values) in [("member", &args.members), ("match", &args.matches)] {
         for value in values {
-            let (path, label) = value.split_once('=').ok_or_else(|| {
-                Failure::usage(format!("Invalid --{flag} value. Use PATH=LABEL."))
-            })?;
-            let game = selected
+            // Match the longest discovered path instead of splitting at the
+            // first '=': both ROM names and choice labels may contain '='.
+            let (game, path, label) = selected
                 .iter()
-                .find(|game| scan::normalized_selection(path) == scan::relative_path(game))
+                .filter_map(|game| {
+                    let path = scan::relative_path(game);
+                    let label = value.strip_prefix(&path)?.strip_prefix('=')?;
+                    Some((game, path, label))
+                })
+                .max_by_key(|(_, path, _)| path.len())
                 .ok_or_else(|| {
-                    Failure::usage(format!("--{flag} game not found in this selection: {path}"))
+                    Failure::usage(format!(
+                        "--{flag} value must start with a discovered game path followed by '=': {value}"
+                    ))
                 })?;
+            if label.is_empty() {
+                return Err(Failure::usage(format!(
+                    "Invalid --{flag} value for {path}: LABEL must not be empty."
+                )));
+            }
             if flag == "member" {
                 options
                     .choices
@@ -271,21 +282,20 @@ where
         log: log.clone(),
         ..Control::default()
     });
-    let watcher = {
-        let _entered = runtime.enter();
-        signal::watch(&control, output)
-    };
+    let watcher = signal::watch(&control, output)?;
     let authenticated = runtime.block_on(control.interruptible(client.authenticate(&credentials)));
     let result = match authenticated {
         None => {
-            watcher.abort();
+            runtime.block_on(client.wait_idle());
+            drop(watcher);
             if verbose {
                 output.verbose(&log);
             }
             return Ok(output.failure(&Failure::new(Exit::Cancelled, "cancelled", "Cancelled")));
         }
         Some(Err(error)) => {
-            watcher.abort();
+            runtime.block_on(client.wait_idle());
+            drop(watcher);
             if verbose {
                 output.verbose(&log);
             }
@@ -304,7 +314,8 @@ where
             ))
         }
     };
-    watcher.abort();
+    runtime.block_on(client.wait_idle());
+    drop(watcher);
     if verbose {
         output.verbose(&log);
     }
@@ -358,10 +369,23 @@ fn render_human(output: &Output, state: &RunState, summary: &SummaryOutput, prev
             .map(|text| format!(" · {text}"))
             .unwrap_or_default();
         output.line(&format!("{} · {}{}", game.status, game.path, detail));
+        let flag = match game.status {
+            "needs_member" => Some("--member"),
+            "needs_match" => Some("--match"),
+            _ => None,
+        };
+        if let (Some(flag), Some(choices)) = (flag, &game.choices) {
+            for choice in choices {
+                output.line(&format!("  {flag} {}={choice}", game.path));
+            }
+        }
     }
     for system in state.systems.values() {
         if let Some(backup) = &system.backup {
             output.line(&format!("Backup · {backup}"));
+        }
+        if let Some(xml) = &system.proposed_gamelist {
+            output.line(&format!("Proposed {}/gamelist.xml:\n{xml}", system.folder));
         }
     }
     output.line(&format!(

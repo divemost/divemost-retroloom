@@ -74,12 +74,13 @@ where
         log: log.clone(),
         ..Control::default()
     });
-    let watcher = {
-        let _entered = runtime.enter();
-        signal::watch(&control, output)
+    let watcher = match signal::watch(&control, output) {
+        Ok(watcher) => watcher,
+        Err(failure) => return output.failure(&failure),
     };
     let result = runtime.block_on(control.interruptible(client.account(&credentials)));
-    watcher.abort();
+    runtime.block_on(client.wait_idle());
+    drop(watcher);
 
     match result {
         None => finish_error(output, &log, verbose, cancelled()),

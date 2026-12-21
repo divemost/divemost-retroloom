@@ -27,8 +27,8 @@ use std::{
 };
 
 // kernel32's `SetConsoleCtrlHandler`, declared by hand so the shim needs no
-// crate. Passing no handler and `TRUE` makes this process ignore Ctrl+C and
-// Ctrl+Break.
+// crate. A registered handler consumes Ctrl+C and Ctrl+Break only in the shim;
+// unlike the process-wide ignore setting, handlers are not inherited by children.
 #[cfg(windows)]
 unsafe extern "system" {
     fn SetConsoleCtrlHandler(
@@ -69,7 +69,7 @@ fn main() {
         // code on. All three standard handles are inherited, so pipes and
         // redirection set up for the shim reach the child.
         dispatch::Mode::Cli | dispatch::Mode::WarmUp => {
-            ignore_console_events();
+            install_console_handler();
             let status = Command::new(&target).args(&args).status();
             std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(70));
         }
@@ -86,15 +86,21 @@ fn sibling_exe() -> Option<PathBuf> {
     target.is_file().then_some(target)
 }
 
-/// Stop this process reacting to Ctrl+C and Ctrl+Break. The child shares this
-/// console, so it still gets the event, stops gracefully and exits 130, which
-/// the shim passes on; the shim itself survives to report that code.
+/// Consume Ctrl+C and Ctrl+Break in the shim so it survives to forward the
+/// child's exit code. Unlike `SetConsoleCtrlHandler(None, TRUE)`, this handler
+/// is not inherited, so `retroloom.exe` retains normal Ctrl+C processing.
 #[cfg(windows)]
-fn ignore_console_events() {
-    // SAFETY: no handler plus `TRUE` is the documented way to ignore console
-    // events, and it passes no pointers. A failure would only leave the
-    // default behaviour in place.
+unsafe extern "system" fn console_event(control_type: u32) -> i32 {
+    // CTRL_C_EVENT and CTRL_BREAK_EVENT are 0 and 1. Return TRUE only for
+    // those events and let Windows handle everything else normally.
+    i32::from(matches!(control_type, 0 | 1))
+}
+
+#[cfg(windows)]
+fn install_console_handler() {
+    // SAFETY: `console_event` has the required ABI and remains valid for the
+    // entire process. A failure leaves the default behaviour in place.
     unsafe {
-        SetConsoleCtrlHandler(None, 1);
+        SetConsoleCtrlHandler(Some(console_event), 1);
     }
 }

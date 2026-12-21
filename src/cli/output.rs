@@ -115,8 +115,16 @@ impl Output {
         }
     }
 
+    fn write_human(writer: &SharedWriter, text: &str) {
+        Self::write(writer, terminal_safe(text).as_bytes());
+    }
+
     pub fn stdout(&self, text: &str) {
-        Self::write(&self.stdout, text.as_bytes());
+        if self.json {
+            Self::write(&self.stdout, text.as_bytes());
+        } else {
+            Self::write_human(&self.stdout, text);
+        }
     }
 
     pub fn line(&self, text: &str) {
@@ -124,11 +132,19 @@ impl Output {
     }
 
     pub fn diagnostic(&self, text: &str) {
-        Self::write(&self.stderr, format!("{text}\n").as_bytes());
+        if self.json {
+            Self::write(&self.stderr, format!("{text}\n").as_bytes());
+        } else {
+            Self::write_human(&self.stderr, &format!("{text}\n"));
+        }
     }
 
     pub fn stderr(&self, text: &str) {
-        Self::write(&self.stderr, text.as_bytes());
+        if self.json {
+            Self::write(&self.stderr, text.as_bytes());
+        } else {
+            Self::write_human(&self.stderr, text);
+        }
     }
 
     pub fn progress(&self, text: &str) {
@@ -217,6 +233,35 @@ impl Output {
     }
 }
 
+fn terminal_safe(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.chars().any(|character| {
+        matches!(
+            character,
+            '\u{0000}'..='\u{0008}'
+                | '\u{000b}'..='\u{001f}'
+                | '\u{007f}'..='\u{009f}'
+        )
+    }) {
+        text.chars()
+            .map(|character| {
+                if matches!(
+                    character,
+                    '\u{0000}'..='\u{0008}'
+                        | '\u{000b}'..='\u{001f}'
+                        | '\u{007f}'..='\u{009f}'
+                ) {
+                    '\u{fffd}'
+                } else {
+                    character
+                }
+            })
+            .collect::<String>()
+            .into()
+    } else {
+        text.into()
+    }
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -259,6 +304,15 @@ mod tests {
             String::from_utf8(bytes).unwrap(),
             r#""Caf\u00e9 \ud83c\udfae""#
         );
+    }
+
+    #[test]
+    fn human_text_replaces_terminal_controls_but_keeps_tab_and_newline() {
+        assert_eq!(
+            terminal_safe("keep\t\n\u{0000}\u{001b}\u{007f}\u{0080}\u{009f}"),
+            "keep\t\n\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}"
+        );
+        assert_eq!(terminal_safe("Café 🎮"), "Café 🎮");
     }
 
     #[test]

@@ -453,54 +453,59 @@ impl Desktop {
             });
             let (credentials, client) = saved_account(&ctl)?;
             runtime.block_on(async {
-                let auth = ctl
-                    .interruptible(client.authenticate(&credentials))
+                let work = async {
+                    let auth = ctl
+                        .interruptible(client.authenticate(&credentials))
+                        .await
+                        .ok_or("Cancelled")?;
+                    let _ = tx.send(Message::Connection(auth.is_ok()));
+                    auth.map_err(|e| e.to_string())?;
+                    let result = engine::run(
+                        &root,
+                        &games,
+                        &ScreenScraper(&client, &credentials),
+                        &opt,
+                        &ctl,
+                        |event| {
+                            let _ = tx.send(Message::Update(event));
+                        },
+                    )
                     .await
-                    .ok_or("Cancelled")?;
-                let _ = tx.send(Message::Connection(auth.is_ok()));
-                auth.map_err(|e| e.to_string())?;
-                let result = engine::run(
-                    &root,
-                    &games,
-                    &ScreenScraper(&client, &credentials),
-                    &opt,
-                    &ctl,
-                    |event| {
-                        let _ = tx.send(Message::Update(event));
-                    },
-                )
-                .await
-                .map_err(|e| {
-                    ctl.log
-                        .error("Library processing stopped. Check the status bar.");
-                    e.to_string()
-                })?;
-                ctl.log.note(if result.cancelled {
-                    "Cancelled."
-                } else if result.blocked {
-                    "Stopped by provider."
-                } else if result.failed > 0 {
-                    "Finished with errors."
-                } else {
-                    "Finished."
-                });
-                if result.systems_written > 0 && !ctl.stopped() {
-                    let (root, rows) = library(root, aliases, &ctl)?;
-                    let _ = tx.send(Message::Library(root, rows));
-                }
-                let state = if result.cancelled {
-                    "Cancelled"
-                } else if result.blocked {
-                    "Provider stopped"
-                } else if preview {
-                    "Preview only"
-                } else {
-                    "Finished"
+                    .map_err(|e| {
+                        ctl.log
+                            .error("Library processing stopped. Check the status bar.");
+                        e.to_string()
+                    })?;
+                    ctl.log.note(if result.cancelled {
+                        "Cancelled."
+                    } else if result.blocked {
+                        "Stopped by provider."
+                    } else if result.failed > 0 {
+                        "Finished with errors."
+                    } else {
+                        "Finished."
+                    });
+                    if result.systems_written > 0 && !ctl.stopped() {
+                        let (root, rows) = library(root, aliases, &ctl)?;
+                        let _ = tx.send(Message::Library(root, rows));
+                    }
+                    let state = if result.cancelled {
+                        "Cancelled"
+                    } else if result.blocked {
+                        "Provider stopped"
+                    } else if preview {
+                        "Preview only"
+                    } else {
+                        "Finished"
+                    };
+                    Ok(format!(
+                        "{state} · {} prepared · {} skipped · {} failed · {} systems written",
+                        result.prepared, result.skipped, result.failed, result.systems_written
+                    ))
                 };
-                Ok(format!(
-                    "{state} · {} prepared · {} skipped · {} failed · {} systems written",
-                    result.prepared, result.skipped, result.failed, result.systems_written
-                ))
+                let result = work.await;
+                client.wait_idle().await;
+                result
             })
         })
     }

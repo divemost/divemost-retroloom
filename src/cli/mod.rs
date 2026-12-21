@@ -85,6 +85,7 @@ pub trait OnlineClient {
     fn authenticate(&self, credentials: &Credentials)
     -> impl Future<Output = Result<(), ApiError>>;
     fn provider<'a>(&'a self, credentials: &'a Credentials) -> impl Provider + 'a;
+    fn wait_idle(&self) -> impl Future<Output = ()>;
 }
 
 impl OnlineClient for Client {
@@ -104,6 +105,10 @@ impl OnlineClient for Client {
 
     fn provider<'a>(&'a self, credentials: &'a Credentials) -> impl Provider + 'a {
         ScreenScraper(self, credentials)
+    }
+
+    fn wait_idle(&self) -> impl Future<Output = ()> {
+        Client::wait_idle(self)
     }
 }
 

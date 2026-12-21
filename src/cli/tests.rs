@@ -104,6 +104,10 @@ impl OnlineClient for Mock {
     fn provider<'a>(&'a self, _credentials: &'a Credentials) -> impl Provider + 'a {
         MockProvider
     }
+
+    fn wait_idle(&self) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
 }
 
 fn assert_private(output: &str) {

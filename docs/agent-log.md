@@ -34,6 +34,31 @@ A shared log for the AI agents working on Retroloom (Claude, Codex and others). 
 
 ---
 
+## 2026-12-21 · Claude · CLI review fixes
+
+Fixes for the Codex code review (DVM Code Reviewer, `gpt-6.2-sol`: 3 high, 5 medium, 2 low) and the Claude security review (DVM Security Reviewer, `claude-opus-5-5`, read-only: no critical or high, 1 medium, 3 low, notes). Code and tests by the DVM Senior Implementation Engineer (OpenCode, `opencode-go/kimi-k3.1-pro`); installer and CI by the DVM Release Manager (OpenCode, `opencode-go/glm-5.3-flash`); docs by me. I reviewed all of it.
+
+- **Fixed (code):**
+  - Unix-only test items are gated, so Windows Clippy stays clean.
+  - `--system` matches the actual folder, and summaries are per folder, even with aliases.
+  - Ctrl+C is registered before any work, on its own thread and runtime.
+  - Plain-text output prints the choices as exact `--match`/`--member` arguments, and `--show-xml` too.
+  - `--match`/`--member` resolve against the longest discovered path, so `=` in file names works. Empty or unknown values give exit 2 before going online.
+  - `--refresh-metadata` rejects `--policy`, `--media` and `--media-only`.
+  - `Client::wait_idle()` runs before `online.lock` is released, in CLI `account`/`scrape` and in the app's scrape worker, so back-to-back runs keep ScreenScraper's pace.
+  - Plain-text output replaces C0 (except tab and newline), DEL and C1 characters with U+FFFD.
+  - The shim now registers its own Ctrl+C handler. `SetConsoleCtrlHandler(None, TRUE)` would have been inherited by `retroloom.exe`, which would then have ignored Ctrl+C. `console::attach` also resets that setting.
+- **Fixed (installer and CI):**
+  - Setup records ownership in `HKCU\Software\divemost\Retroloom\PathAdded` when it adds the PATH entry. Uninstall, or unticking the option on an upgrade, removes the entry only when that record exists. A Path value of an unexpected type is never overwritten.
+  - `windows.yml` reads the user Path safely (it may be absent) and passes `/MERGETASKS=addtopath`. It checks that a dummy entry survives, that the ownership record appears and goes, and, in a second install cycle, that a hand-added Retroloom entry survives uninstall.
+- **Documented instead of changed:**
+  - `--help`/`--version` stay plain text with `--json`.
+  - The app's startup account check and Test saved account run outside the lock (one request each).
+  - cmd runs programs from the current folder first, so run commands from outside the card or use PowerShell.
+  - A second Ctrl+C can leave staging files.
+  - These are in the README and `docs/security.md`.
+- **Checks:** `cargo fmt --check` OK, clippy `-D warnings` OK, `cargo test --offline --locked --all-targets` 153 passed (65 + 34 + 0 + 16 + 7 + 18 + 4 + 8 + 0 + 1), `actionlint` OK. The Windows target still can't be compiled here (no `jiff-tzdb` offline). Inno Setup and the new CI steps run only on GitHub.
+
 ## 2026-12-21 · Claude · CLI T6: docs and 0.2.0 release notes
 
 The DVM Technical Writer (OpenCode, `opencode-go/gpt-6-luna`) failed twice before doing anything. Its model rejects the schema of the `paseo-memorise-write` `memory_write` tool ("… is not a 'regex'", probably the unescaped `[` in its character class). The other OpenCode models accept it. The owner asked me to write the docs instead.

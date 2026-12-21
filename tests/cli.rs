@@ -16,6 +16,8 @@ use retroloom::{
     systems::{self, ARCHIVES, Identity, KNULLI},
 };
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::time::Duration;
 use std::{
     collections::{BTreeMap, HashMap},
     fs, io,
@@ -25,7 +27,6 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::Duration,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -152,6 +153,8 @@ enum Behavior {
     Ok,
     Ambiguous,
     RateLimited,
+    Escapes,
+    #[cfg(unix)]
     Cancel,
 }
 
@@ -192,6 +195,10 @@ impl Provider for MockProvider {
                 {"id": 12, "noms": [{"region": "eu", "text": "Second"}]}
             ])),
             Behavior::RateLimited => Err(ApiError::RateLimited),
+            Behavior::Escapes => Ok(json!({
+                "noms": [{"region": "eu", "text": "Bad \u{001b}]52;c;AAAA\u{0007} and \u{001b}[2J"}]
+            })),
+            #[cfg(unix)]
             Behavior::Cancel => {
                 #[cfg(unix)]
                 {
@@ -235,6 +242,10 @@ impl OnlineClient for Mock {
         MockProvider {
             behavior: self.behavior,
         }
+    }
+
+    fn wait_idle(&self) -> impl Future<Output = ()> {
+        std::future::ready(())
     }
 }
 
@@ -1146,4 +1157,275 @@ fn settings_missing_defaults_corrupt_9_and_defaults_flag_bypasses() {
     assert_eq!(value["ok"], true);
     assert_eq!(value["settings"]["source"], "defaults");
     assert_eq!(value["settings"]["policy"], "fill");
+}
+
+#[test]
+fn system_selection_and_summaries_use_actual_aliased_folders() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = temp.path().join("card");
+    fs::create_dir_all(card.join("gba")).unwrap();
+    fs::create_dir_all(card.join("advance")).unwrap();
+    fs::write(card.join("gba/a.gba"), b"fixture-a").unwrap();
+    fs::write(card.join("advance/b.gba"), b"fixture-b").unwrap();
+    let card_arg = card.to_string_lossy().into_owned();
+
+    let (env, stdout, stderr) = test_env(temp.path(), fake_loader);
+    let code = run_cli(
+        [
+            "retroloom",
+            "scan",
+            &card_arg,
+            "--json",
+            "--defaults",
+            "--alias",
+            "advance=gba",
+        ],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ok),
+    );
+    assert_eq!(code, 0, "{}{}", stdout.text(), stderr.text());
+    let value = json_output(&stdout);
+    assert_eq!(
+        value["systems"],
+        json!([
+            {"folder":"advance", "screenscraper_id":12, "games":1, "to_look_up":1, "complete":0, "shadowed":0},
+            {"folder":"gba", "screenscraper_id":12, "games":1, "to_look_up":1, "complete":0, "shadowed":0}
+        ])
+    );
+
+    let (env, stdout, stderr) = test_env(temp.path(), fake_loader);
+    let code = run_cli(
+        [
+            "retroloom",
+            "scan",
+            &card_arg,
+            "--json",
+            "--defaults",
+            "--alias",
+            "advance=gba",
+            "--system",
+            "gba",
+        ],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ok),
+    );
+    assert_eq!(code, 0, "{}{}", stdout.text(), stderr.text());
+    let value = json_output(&stdout);
+    assert_eq!(value["systems"].as_array().unwrap().len(), 1);
+    assert_eq!(value["systems"][0]["folder"], "gba");
+    assert_eq!(value["games"].as_array().unwrap().len(), 1);
+    assert_eq!(value["games"][0]["path"], "gba/a.gba");
+
+    let (env, stdout, stderr) = test_env(temp.path(), fake_loader);
+    let code = run_cli(
+        [
+            "retroloom",
+            "scrape",
+            &card_arg,
+            "--dry-run",
+            "--json",
+            "--defaults",
+            "--alias",
+            "advance=gba",
+            "--system",
+            "gba",
+        ],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ok),
+    );
+    assert_eq!(code, 0, "{}{}", stdout.text(), stderr.text());
+    let value = json_output(&stdout);
+    assert_eq!(value["summary"]["prepared"], 1);
+    assert_eq!(value["systems"].as_array().unwrap().len(), 1);
+    assert_eq!(value["systems"][0]["folder"], "gba");
+    assert_eq!(value["games"].as_array().unwrap().len(), 1);
+    assert_eq!(value["games"][0]["path"], "gba/a.gba");
+}
+
+#[test]
+fn match_paths_containing_equals_resolve_to_the_longest_discovered_path() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = temp.path().join("card");
+    fs::create_dir_all(card.join("gba")).unwrap();
+    fs::write(card.join("gba/a=b.gba"), b"fixture-rom").unwrap();
+    let settings_dir = temp.path().join("settings");
+    save_settings(&settings_dir, &saved_settings(temp.path()));
+    let card_arg = card.to_string_lossy().into_owned();
+    let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+    let code = run_cli(
+        [
+            "retroloom",
+            "scrape",
+            &card_arg,
+            "--yes",
+            "--json",
+            "--match",
+            "gba/a=b.gba=Second (#12)",
+        ],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ambiguous),
+    );
+    assert_eq!(code, 0, "{}{}", stdout.text(), stderr.text());
+    let value = json_output(&stdout);
+    assert_eq!(value["games"][0]["path"], "gba/a=b.gba");
+    assert_eq!(value["games"][0]["status"], "saved");
+    let xml = fs::read_to_string(card.join("gba/gamelist.xml")).unwrap();
+    assert!(xml.contains("<name>Second</name>"), "{xml}");
+}
+
+#[test]
+fn empty_and_unknown_choice_arguments_exit_2_before_online_work() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = card_with_unlisted_game(temp.path());
+    let card_arg = card.to_string_lossy().into_owned();
+    let settings_dir = temp.path().join("settings-not-created");
+    for flag in ["--match", "--member"] {
+        for value in ["gba/a.gba=", "gba/missing.gba=First", "not-a-pair"] {
+            LOADER_CALLS.store(0, Ordering::SeqCst);
+            FACTORY_CALLS.store(0, Ordering::SeqCst);
+            let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+            let code = run_cli(
+                [
+                    "retroloom",
+                    "scrape",
+                    &card_arg,
+                    "--dry-run",
+                    "--json",
+                    "--defaults",
+                    flag,
+                    value,
+                ],
+                &env,
+                &stdout,
+                &stderr,
+                factory_for(Behavior::Ok),
+            );
+            assert_eq!(
+                code,
+                2,
+                "{flag} {value}: {}{}",
+                stdout.text(),
+                stderr.text()
+            );
+            assert_eq!(json_output(&stdout)["error"]["exit"], 2);
+            assert_eq!(LOADER_CALLS.load(Ordering::SeqCst), 0);
+            assert_eq!(FACTORY_CALLS.load(Ordering::SeqCst), 0);
+            assert!(!settings_dir.join("online.lock").exists());
+        }
+    }
+}
+
+#[test]
+fn human_choices_print_exact_match_arguments() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = card_with_unlisted_game(temp.path());
+    let settings_dir = temp.path().join("settings");
+    save_settings(&settings_dir, &saved_settings(temp.path()));
+    let card_arg = card.to_string_lossy().into_owned();
+    let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+    let code = run_cli(
+        ["retroloom", "scrape", &card_arg, "--dry-run"],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Ambiguous),
+    );
+    assert_eq!(code, 1, "{}{}", stdout.text(), stderr.text());
+    let text = stdout.text();
+    assert!(text.contains("needs_match · gba/a.gba"), "{text}");
+    assert!(text.contains("  --match gba/a.gba=First (#11)\n"), "{text}");
+    assert!(
+        text.contains("  --match gba/a.gba=Second (#12)\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn human_show_xml_prints_gamelist_and_sanitizes_provider_controls() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let card = card_with_unlisted_game(temp.path());
+    let settings_dir = temp.path().join("settings");
+    save_settings(&settings_dir, &saved_settings(temp.path()));
+    let card_arg = card.to_string_lossy().into_owned();
+    let (mut env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+    env.interactive = true;
+    let code = run_cli(
+        ["retroloom", "scrape", &card_arg, "--dry-run", "--show-xml"],
+        &env,
+        &stdout,
+        &stderr,
+        factory_for(Behavior::Escapes),
+    );
+    assert_eq!(code, 0, "{}{}", stdout.text(), stderr.text());
+    let text = stdout.text();
+    assert!(
+        text.contains("Proposed gba/gamelist.xml:\n<gameList>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Bad \u{fffd}]52;c;AAAA\u{fffd} and \u{fffd}[2J"),
+        "{text:?}"
+    );
+    assert!(!text.contains('\u{001b}'), "{text:?}");
+    assert!(!text.contains('\u{0007}'), "{text:?}");
+    let progress = stderr.text();
+    assert!(
+        progress.contains("Bad \u{fffd}]52;c;AAAA\u{fffd}"),
+        "{progress:?}"
+    );
+    assert!(!progress.contains('\u{001b}'), "{progress:?}");
+    assert!(!progress.contains('\u{0007}'), "{progress:?}");
+}
+
+#[test]
+fn refresh_metadata_rejects_contradictory_overrides_before_any_work() {
+    let _guard = serial();
+    let temp = tempfile::tempdir().unwrap();
+    let missing_card = temp.path().join("missing-card");
+    let card_arg = missing_card.to_string_lossy().into_owned();
+    let settings_dir = temp.path().join("settings-not-created");
+    for extra in [
+        vec!["--policy", "fill"],
+        vec!["--media", "screenshot"],
+        vec!["--media-only"],
+    ] {
+        let mut args = vec![
+            "retroloom",
+            "scrape",
+            &card_arg,
+            "--dry-run",
+            "--json",
+            "--defaults",
+            "--refresh-metadata",
+        ];
+        args.extend(extra);
+        let (env, stdout, stderr) = test_env(&settings_dir, fake_loader);
+        let code = run_cli(args, &env, &stdout, &stderr, factory_for(Behavior::Ok));
+        assert_eq!(code, 2, "{}{}", stdout.text(), stderr.text());
+        let value = json_output(&stdout);
+        assert_eq!(value["error"]["exit"], 2);
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--refresh-metadata cannot be combined"),
+            "{value}"
+        );
+        assert_eq!(LOADER_CALLS.load(Ordering::SeqCst), 0);
+        assert_eq!(FACTORY_CALLS.load(Ordering::SeqCst), 0);
+        assert!(!settings_dir.exists());
+    }
 }

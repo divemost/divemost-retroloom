@@ -38,7 +38,9 @@ Name: "{userprograms}\Retroloom"; Filename: "{app}\retroloom.exe"
 
 [Tasks]
 ; Owner decision D1: offered and ticked by default. Changes HKCU only,
-; never needs admin, and is removed again on uninstall.
+; never needs admin, and is removed again on uninstall — but only when
+; setup itself added the entry; a {app} entry the user put on Path by
+; hand survives (ownership is recorded under Software\divemost\Retroloom).
 ; No checkedonce: that flag would untick it for everyone upgrading from 0.1.0.
 ; UsePreviousTasks (the default) keeps each user's choice on later upgrades.
 Name: "addtopath"; Description: "Add Retroloom to PATH for the command line"
@@ -55,6 +57,11 @@ Filename: "{app}\retroloom.exe"; Description: "Launch Retroloom"; Flags: nowait 
 const
   PathKey = 'Environment';
   PathValue = 'Path';
+  // Ownership record: set only when setup itself added {app} to the user's
+  // Path. An entry that was already there before setup (added by hand) is
+  // never ours to remove, so uninstall must leave it alone.
+  OwnerKey = 'Software\divemost\Retroloom';
+  OwnerValue = 'PathAdded';
 
 // The install directory as a plain string, e.g. C:\Users\me\AppData\Local\Programs\Retroloom.
 function AppDir(): String;
@@ -70,6 +77,26 @@ begin
   Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') > 0;
 end;
 
+// True when setup recorded adding {app} to the user's Path on an earlier
+// install. Upgrades keep the record; a hand-added entry never gets one.
+function PathOwnershipRecorded(): Boolean;
+begin
+  Result := RegValueExists(HKEY_CURRENT_USER, OwnerKey, OwnerValue);
+end;
+
+procedure RecordPathOwnership;
+begin
+  RegWriteDWordValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue, 1);
+end;
+
+procedure ClearPathOwnership;
+begin
+  RegDeleteValue(HKEY_CURRENT_USER, OwnerKey, OwnerValue);
+  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, OwnerKey);
+  // Leave Software\divemost itself for other divemost apps unless it is empty.
+  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\divemost');
+end;
+
 // Append {app} to the user's Path (HKCU only, never setx). REG_EXPAND_SZ is
 // read unexpanded and written back as REG_EXPAND_SZ, so %...% entries survive.
 procedure AddToPath;
@@ -78,9 +105,18 @@ var
 begin
   Dir := AppDir();
   if not RegQueryStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Path) then
+  begin
+    // A Path value of an unexpected type (so RegQueryStringValue failed
+    // although the value exists) must not be overwritten with only {app}.
+    if RegValueExists(HKEY_CURRENT_USER, PathKey, PathValue) then
+    begin
+      Log('HKCU\Environment\Path exists but is not a readable string; leaving PATH unchanged.');
+      Exit;
+    end;
     Path := '';
+  end;
   if PathContains(Path, Dir) then
-    Exit;
+    Exit; // ours on an upgrade (record kept), or the user's (never recorded)
   if Path = '' then
     Path := Dir
   else
@@ -90,10 +126,13 @@ begin
     Path := Path + ';' + Dir;
   end;
   RegWriteExpandStringValue(HKEY_CURRENT_USER, PathKey, PathValue, Path);
+  RecordPathOwnership;
 end;
 
-// Remove exactly the {app} entry we added; every other entry, including
-// empty ones, stays. Entries for other install folders are left alone.
+// Remove exactly the {app} entry we added; every other entry stays, and
+// empty entries inside the list survive — though an empty entry at the
+// very start or end is lost to the trimming below (';{app};b' -> 'b').
+// Entries for other install folders are left alone.
 procedure RemoveFromPath;
 var
   Dir, OldPath, NewPath, Rest, Entry: String;
@@ -138,15 +177,29 @@ begin
     RegWriteExpandStringValue(HKEY_CURRENT_USER, PathKey, PathValue, NewPath);
 end;
 
+// Undo the {app} Path entry, but only when setup itself added it (the
+// ownership record exists). A hand-added {app} entry is never removed.
+// Runs with the addtopath task unticked on install, and on uninstall.
+procedure RemoveOwnedFromPath;
+begin
+  if not PathOwnershipRecorded() then
+    Exit;
+  RemoveFromPath;
+  ClearPathOwnership;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
     if IsTaskSelected('addtopath') then
-      AddToPath;
+      AddToPath
+    else
+      // Unticked on an upgrade: drop the entry a previous install added.
+      RemoveOwnedFromPath;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
-    RemoveFromPath;
+    RemoveOwnedFromPath;
 end;

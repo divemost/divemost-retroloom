@@ -81,6 +81,11 @@ pub fn read(
 }
 
 pub fn validate_flags(args: &SettingsArgs) -> Result<(), String> {
+    if args.refresh_metadata && (args.policy.is_some() || args.media.is_some() || args.media_only) {
+        return Err(
+            "--refresh-metadata cannot be combined with --policy, --media, or --media-only.".into(),
+        );
+    }
     if let Some(language) = &args.language
         && !LANGUAGES.iter().any(|(code, _)| *code == language.as_str())
     {

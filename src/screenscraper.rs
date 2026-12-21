@@ -231,6 +231,14 @@ impl Client {
         }
     }
 
+    /// Keep the process-local pacing window alive while the caller still holds
+    /// the cross-process online lock. The next process can then start a client
+    /// without issuing its first request inside this client's reserved interval.
+    pub async fn wait_idle(&self) {
+        let next = self.next.lock().await;
+        sleep_until(*next).await;
+    }
+
     pub(crate) async fn reserve(&self) -> Result<(), ApiError> {
         let mut next = self.next.lock().await;
         self.remaining
@@ -492,6 +500,18 @@ mod quota_tests {
             c.authenticate(&Credentials::default()).await,
             Err(ApiError::MissingCredentials)
         );
+    }
+
+    #[tokio::test]
+    async fn wait_idle_keeps_the_reserved_window_until_the_deadline() {
+        let client = Client::new().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(40);
+        *client.next.lock().await = deadline;
+        client.wait_idle().await;
+        assert!(Instant::now() >= deadline);
+        // Waiting again does not reserve another request or extend the window.
+        client.wait_idle().await;
+        assert_eq!(*client.next.lock().await, deadline);
     }
 
     #[tokio::test]
